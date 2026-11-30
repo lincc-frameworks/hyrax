@@ -88,26 +88,45 @@ mask = false
 # to an external model. e.g. "HyraxAutoencoder", "user_pkg.model.ExternalModel"
 name = ""
 
+# Moves evaluation of prepare_inputs into the dataloader so parallelization occurs 
+# to the extent config["data_loader"]["num_workers"] permits
+parallel_prepare_inputs = false
+
 
 [model.HyraxAutoencoder]
+# The shape of one input image as [channels, height, width]. The layers are sized from
+# this when the model is built, so it must match what the dataset produces (see
+# [data_set].crop_to). The default matches HyraxCifarDataset.
+input_shape = [3, 32, 32]
+
 # The number of output channels from the first layer.
 base_channel_size = 32
 
-# The length of the latent space vector. 
+# The length of the latent space vector.
 latent_dim = 64
 
 
 [model.HyraxAutoencoderV2]
+# The shape of one input image as [channels, height, width]. The layers are sized from
+# this when the model is built, so it must match what the dataset produces (see
+# [data_set].crop_to). The default matches HyraxCifarDataset.
+input_shape = [3, 32, 32]
+
 # The number of output channels from the first layer.
 base_channel_size = 32
 
-# The length of the latent space vector. 
+# The length of the latent space vector.
 latent_dim = 64
 
 # The activation function of the final layer.
 final_layer = "tanh"
 
 [model.ImageDCAE]
+# The shape of one input image as [channels, height, width]. The layers are sized from
+# this when the model is built, so it must match what the dataset produces (see
+# [data_set].crop_to). The default matches HyraxCifarDataset.
+input_shape = [3, 32, 32]
+
 # The number of output channels from the first layer.
 base_channel_size = 32
 
@@ -146,6 +165,11 @@ gaussian_blur_sigma_range = [0.1, 2.0]
 
 
 [model.HyraxCNN]
+# The shape of one input image as [channels, height, width]. The layers are sized from
+# this when the model is built, so it must match what the dataset produces (see
+# [data_set].crop_to). The default matches HyraxCifarDataset.
+input_shape = [3, 32, 32]
+
 # The number of classes to predict as the output of the model. i.e. 2 would be a
 # binary classifer, 10 would predict the 10 classes in the CiFAR dataset.
 output_classes = 10
@@ -219,7 +243,16 @@ max_sequence_length = 256
 #   false        -> leave raw fluxes alone
 # Raw fluxes span orders of magnitude across bands and objects, and TS2Vec applies no
 # normalization of its own, so disabling this will usually stall training.
+# The scale is floored at the object's median flux error, so a bright, quiet star is not
+# divided by a scale close to zero.
 normalize = "median_mad"
+
+# After normalization, the flux and flux-error channels are clipped to +-clip_sigma (in units
+# of the per-object scale). One bad measurement on a high signal-to-noise star can otherwise
+# come out at 1e5 sigma; the contrastive loss squares that, and the single resulting gradient
+# stalls AdamW for thousands of batches. Set to false to disable. No effect when
+# normalize = false.
+clip_sigma = 20.0
 
 
 [criterion]
@@ -466,11 +499,6 @@ poll_timeout = 1.0
 
 # Maximum seconds to wait before flushing a partial (smaller than batch_size) batch.
 batch_flush_timeout = 5.0
-
-# Maximum seconds peek_sample() waits for a first message before raising TimeoutError.
-# This bounds model pre-flighting, which would otherwise block forever against an empty
-# topic or an assignment held by another consumer. Set to false to wait indefinitely.
-peek_timeout = 120.0
 
 # Provided path credentials file for a `confluent_kafka` consumer instance
 # e.g.

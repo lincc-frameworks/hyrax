@@ -147,6 +147,33 @@ def test_data_location_without_topic_uses_config_topics():
     assert dataset.topics == ["config-topic-a", "config-topic-b"]
 
 
+def test_data_location_group_id_overrides_config():
+    """A trailing /group_id segment in the URI overrides the configured group_id."""
+    h = hyrax.Hyrax()
+    ds_config = h.config["data_set"]["KafkaStreamDataset"]
+    ds_config["group_id"] = "config-group"
+
+    dataset = KafkaStreamDataset(
+        h.config, data_location="kafka://inline-broker:19092/inline-topic/inline-group"
+    )
+
+    assert dataset.topics == ["inline-topic"]
+    assert dataset.group_id == "inline-group"
+    assert dataset.consumer_config["group.id"] == "inline-group"
+
+
+def test_data_location_without_group_id_uses_config_group_id():
+    """A URI that names only a topic keeps the configured group_id."""
+    h = hyrax.Hyrax()
+    ds_config = h.config["data_set"]["KafkaStreamDataset"]
+    ds_config["group_id"] = "config-group"
+
+    dataset = KafkaStreamDataset(h.config, data_location="kafka://inline-broker:19092/inline-topic")
+
+    assert dataset.topics == ["inline-topic"]
+    assert dataset.group_id == "config-group"
+
+
 def test_topics_accepts_single_string_from_config():
     """A single configured topic string is normalized to a one-item list."""
     h = hyrax.Hyrax()
@@ -272,67 +299,6 @@ def test_close_does_not_commit(monkeypatch):
     assert consumer.commits == []
 
 
-def test_peek_sample_closes_consumer_on_interrupt(monkeypatch):
-    """An interrupted peek must not leave a subscribed consumer behind.
-
-    This is the notebook case: a KeyboardInterrupt out of peek_sample used to leave a live
-    consumer holding the topic's partitions, so the next run joined the same group and was
-    assigned nothing.
-    """
-    dataset = _build_dataset()
-    consumer = _patch_consumer(monkeypatch, dataset, [], poll_error=KeyboardInterrupt())
-
-    with pytest.raises(KeyboardInterrupt):
-        dataset.peek_sample()
-
-    assert consumer.closed
-    assert dataset._consumer is None
-
-
-def test_peek_sample_closes_consumer_on_error(monkeypatch):
-    """Any exception out of peek_sample releases the consumer."""
-    dataset = _build_dataset()
-    consumer = _patch_consumer(monkeypatch, dataset, [], poll_error=RuntimeError("broker exploded"))
-
-    with pytest.raises(RuntimeError, match="broker exploded"):
-        dataset.peek_sample()
-
-    assert consumer.closed
-    assert dataset._consumer is None
-
-
-def test_peek_timeout_raises_with_diagnostic(monkeypatch):
-    """peek_sample gives up instead of blocking forever, and says what it was waiting on."""
-    h = hyrax.Hyrax()
-    ds_config = h.config["data_set"]["KafkaStreamDataset"]
-    ds_config["topics"] = "test-topic"
-    ds_config["peek_timeout"] = 0.05
-    dataset = KafkaStreamDataset(h.config)
-    consumer = _patch_consumer(monkeypatch, dataset, [])
-
-    with pytest.raises(TimeoutError) as excinfo:
-        dataset.peek_sample()
-
-    message = str(excinfo.value)
-    assert "peek_timeout" in message
-    assert "test-topic" in message
-    # An empty assignment is the signature of a consumer left over from an earlier run,
-    # so the error has to point at the command that reveals it.
-    assert "kafka-consumer-groups" in message
-    assert consumer.closed
-
-
-def test_peek_timeout_disabled_by_false(monkeypatch):
-    """The TOML `false` sentinel restores the unbounded wait."""
-    h = hyrax.Hyrax()
-    ds_config = h.config["data_set"]["KafkaStreamDataset"]
-    ds_config["topics"] = "test-topic"
-    ds_config["peek_timeout"] = False
-    dataset = KafkaStreamDataset(h.config)
-
-    assert dataset.peek_timeout is None
-
-
 def test_offsets_committed_only_after_batch_is_consumed(monkeypatch):
     """Offsets advance when the caller comes back for more, not when a batch is handed out."""
     dataset = _build_dataset(batch_size=2, batch_flush_timeout=0.0)
@@ -373,22 +339,6 @@ def test_auto_commit_disabled():
     assert dataset.consumer_config["enable.auto.commit"] is False
     # __iter__'s explicit commit relies on librdkafka having stored delivered offsets.
     assert dataset.consumer_config["enable.auto.offset.store"] is True
-
-
-def test_peek_sample_buffers_and_replays(monkeypatch):
-    """peek_sample returns a flat sample that is not lost; it leads the first batch."""
-    dataset = _build_dataset(batch_size=5, batch_flush_timeout=0.0)
-    messages = [_make_message("first", [[1.0]]), _make_message("second", [[2.0]])]
-    _patch_consumer(monkeypatch, dataset, messages, stop_when_exhausted=True)
-
-    peeked = dataset.peek_sample()
-    assert peeked["object_id"] == "first"
-
-    batches = list(dataset)
-
-    assert len(batches) == 1
-    # The peeked message is replayed as the first sample of the first batch.
-    assert [s["object_id"] for s in batches[0]] == ["first", "second"]
 
 
 def test_extra_credentials(tmp_path):

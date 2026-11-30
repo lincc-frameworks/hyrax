@@ -76,7 +76,7 @@ class Infer(Verb):
             if hasattr(provider, "data_cache"):
                 provider.data_cache.disable()
         create_splits(config, dataset, persist=False)
-        model = setup_model(config, dataset["infer"])
+        model = setup_model(config)
         logger.info(
             f"{Style.BRIGHT}{Fore.BLACK}{Back.GREEN}Inference model:{Style.RESET_ALL} "
             f"{model.__class__.__name__}"
@@ -88,7 +88,7 @@ class Infer(Verb):
         for provider in dataset.values():
             provider.on_epoch_start("infer")
 
-        data_loader = dist_data_loader(dataset["infer"], config)
+        data_loader = dist_data_loader(dataset["infer"], config, model=model)
 
         load_model_weights(config, model, "infer")
         log_runtime_config(config, results_dir)

@@ -87,7 +87,7 @@ class Test(Verb):
         if not isinstance(dataset, dict) or "test" not in dataset:
             raise RuntimeError("No test dataset available. Please configure a test dataset or split.")
 
-        model = setup_model(config, dataset["test"])
+        model = setup_model(config)
 
         # Load model weights
         load_model_weights(config, model, "test")
@@ -107,7 +107,7 @@ class Test(Verb):
             provider.on_epoch_start("test")
 
         # Determine which dataset to use for testing
-        test_data_loader = dist_data_loader(dataset["test"], config)
+        test_data_loader = dist_data_loader(dataset["test"], config, model=model)
 
         # Save the loaded model weights to the test results directory
         model.save(results_dir / "test_weights.pth")

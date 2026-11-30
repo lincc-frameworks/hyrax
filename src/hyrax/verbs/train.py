@@ -87,7 +87,7 @@ class Train(Verb):
             splits=Train.REQUIRED_DATA_GROUPS + Train.OPTIONAL_DATA_GROUPS,
         )
         create_splits(config, dataset, results_dir=results_dir, persist=True)
-        model = setup_model(config, dataset["train"])
+        model = setup_model(config)
 
         # we separate out the cases here for two reasons:
         # 1. GitHub merge checks don't pass with idist.Parallel
@@ -157,6 +157,7 @@ class Train(Verb):
                 config,
                 shuffle=to_shuffle,
                 persistent_workers=to_persist,
+                model=model,
             )
 
         train_data_loader = data_loaders["train"]
