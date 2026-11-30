@@ -151,7 +151,12 @@ class Train(Verb):
         for split_name in dataset_splits:
             to_shuffle = split_name == "train" and train_shuffle
             # don't persist workers when shuffling
-            to_persist = (not to_shuffle) and (config["data_loader"].get("num_workers", 0) > 0)
+            to_persist = (
+                config["general"]["persistent_workers"]
+                and (not to_shuffle)
+                and (config["data_loader"]["num_workers"] > 0)
+            )
+            print(to_persist)
             data_loaders[split_name] = dist_data_loader(
                 dataset[split_name],
                 config,

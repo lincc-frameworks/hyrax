@@ -20,6 +20,10 @@ results_dir = "./results"
 # Set to `false` by default for development purposes for now
 distributed = false
 
+# Whether to persist data between epochs when multiprocessing.
+# Will not run when data is shuffled or [data_loader][num_workers] is < 0.
+persistent_workers = true
+
 [download]
 # Cut out width in arcseconds.
 sw = "22asec"
@@ -566,6 +570,9 @@ seed = false
 
 
 [data_loader]
+# number of workers to use
+num_workers = 0
+
 # The number of data points to load at once.
 batch_size = 512
 
