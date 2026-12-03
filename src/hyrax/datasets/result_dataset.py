@@ -219,8 +219,6 @@ class ResultDataset(HyraxDataset):
         def _make_getter(column):
             def getter(self, idx, _col=column):
                 # Only read and decode the requested column, not the whole row.
-                if isinstance(idx, (int, np.integer)):
-                    return self.fetch_columns([int(idx)], [_col])[_col][0]
                 return self.fetch_columns(idx, [_col])[_col]
 
             return getter
@@ -256,46 +254,21 @@ class ResultDataset(HyraxDataset):
         IndexError
             If index is out of range
         """
-        # Handle single index
-        is_single = isinstance(idx, (int, np.integer))
-        if is_single:
-            idx = np.array([int(idx)])
-        else:
-            idx = np.asarray(idx, dtype=np.int64)
-            idx = np.array([idx]) if len(idx.shape) == 0 else idx  # scalar array
+        columns = self.fetch_columns(idx, self.keys())
+        if np.ndim(idx) == 0:
+            return columns  # single index: already one tensor per key
 
-        # Validate indices
-        # Using vectorized check for out-of-range indices instead of loop for better performance
-        if np.any((idx < 0) | (idx >= self.table_len)):
-            bad = idx[(idx < 0) | (idx >= self.table_len)]
-            raise IndexError(f"Indices {bad} are out of range for dataset of length {self.table_len}")
-
-        # Use take for O(k) random access, where k is the number of indices.
-        result = self.lance_dataset.take(idx)
-        # print(result)
-        # print(list(zip(*result)))
-        # tensors = result.to_pydict()
-        # print(tensors)
-
-        # Extract data column and reshape
-        arrays = {}
-        for key in self.keys():
-            column = result[key].combine_chunks()
-            flat = column.values.to_numpy(zero_copy_only=False)
-            arrays[key] = flat.reshape(len(idx), *self.tensor_shape[key]).astype(
-                self.tensor_dtype[key], copy=False
-            )
-
-        rows = [{key: array[i] for key, array in arrays.items()} for i in range(len(idx))]
-        return rows[0] if is_single else rows
+        n_rows = len(next(iter(columns.values())))
+        return [{key: array[i] for key, array in columns.items()} for i in range(n_rows)]
 
     def fetch_columns(self, indices, columns: list[str]) -> dict[str, Union[np.ndarray, list[str]]]:
         """Fetch several columns for many rows with a single Lance take.
 
         Parameters
         ----------
-        indices : array-like of int
-            Row positions. Results are returned in the order given.
+        indices : int or array-like of int
+            Row positions. Results are returned in the order given. A single integer selects
+            one row, and each column is then returned without the leading row axis.
         columns : list[str]
             Columns to fetch. Either tensor columns (see ``keys()``) or ``"object_id"``.
 
@@ -303,13 +276,15 @@ class ResultDataset(HyraxDataset):
         -------
         dict[str, np.ndarray | list[str]]
             Maps each column to an array of shape ``(len(indices), *tensor_shape[column])``,
-            or to a list of strings for ``"object_id"``.
+            or to a list of strings for ``"object_id"``. For a single integer index, maps each
+            column to one tensor ``tensor_shape[column]`` or one string.
 
         Raises
         ------
         IndexError
             If any index is out of range.
         """
+        is_single = np.ndim(indices) == 0
         idx = np.atleast_1d(np.asarray(indices, dtype=np.int64))
         out_of_range = (idx < 0) | (idx >= self.table_len)
         if np.any(out_of_range):
@@ -328,7 +303,7 @@ class ResultDataset(HyraxDataset):
             out[col] = flat.reshape(len(idx), *self.tensor_shape[col]).astype(
                 self.tensor_dtype[col], copy=False
             )
-        return out
+        return {col: values[0] for col, values in out.items()} if is_single else out
 
     def __get_all__(self):
         """Get all data tensors in the dataset.
@@ -370,7 +345,7 @@ class ResultDataset(HyraxDataset):
         str
             Object ID
         """
-        return self.fetch_columns([idx], ["object_id"])["object_id"][0]
+        return self.fetch_columns(idx, ["object_id"])["object_id"]
 
     def ids(self) -> list[str]:
         """Generate all object IDs.
