@@ -26,6 +26,12 @@ def _disable_axis_zoom(plot, element):
         axis.major_label_standoff = -20
 
 
+# When True, selection/table/detail-pane work runs inline on the calling thread instead of background
+# threads, so no two threads push Panel/HoloViews updates over the notebook comm at once. Background
+# threads were observed (macOS, Jupyter) to freeze the main plot after the first selection and hide the
+# selection overlay; running inline fixed it. Set to False to restore threaded workers.
+_SYNC_WORKERS = True
+
 # A 3x3in detail pane at 12pt monospace fits roughly this many characters/lines.
 _DETAIL_MAX_LINE_CHARS = 26
 _DETAIL_MAX_LINES = 13
@@ -488,6 +494,13 @@ class VisualizeV2(Verb):
                 with _ui_lock:
                     fn()
 
+        def _spawn(target, *args) -> None:
+            """Run ``target`` on a daemon thread, or inline when ``_SYNC_WORKERS`` is set."""
+            if _SYNC_WORKERS:
+                target(*args)
+            else:
+                threading.Thread(target=target, args=args, daemon=True).start()
+
         def _fetch_rows(indices: list[int], active_cols: list[str]) -> list[dict]:
             """Fetch the active columns for many rows.
 
@@ -609,7 +622,7 @@ class VisualizeV2(Verb):
                 if _gen[0] == my_gen:
                     _safe_execute(lambda: _set_export_enabled(True))
 
-            threading.Thread(target=_run, daemon=True).start()
+            _spawn(_run)
 
         col_selector.param.watch(_on_col_selector_change, "value")
 
@@ -803,7 +816,7 @@ class VisualizeV2(Verb):
             tab_index, token = event.new, _detail_state["token"]
             if not _detail_state["indices"] or _detail_state["rendered"].get(tab_index) == token:
                 return
-            threading.Thread(target=_render_tab, args=(tab_index, token), daemon=True).start()
+            _spawn(_render_tab, tab_index, token)
 
         detail_tabs.param.watch(_on_detail_tab_change, "active")
 
@@ -955,7 +968,7 @@ class VisualizeV2(Verb):
                     _render_page()
                     _set_export_enabled(True)
                 else:
-                    threading.Thread(target=_do_selection_work, args=(sel, my_gen), daemon=True).start()
+                    _spawn(_do_selection_work, sel, my_gen)
 
             return box_el * lasso_el
 
@@ -1081,7 +1094,7 @@ class VisualizeV2(Verb):
             export_all_btn.icon = ""
             export_all_btn.name = f"Fetching all {len(sel):,} rows..."
             _progress_bar.value = 0
-            threading.Thread(target=_do_export_all, args=(sel,), daemon=True).start()
+            _spawn(_do_export_all, sel)
 
         export_all_btn.on_click(_on_export_all)
 
