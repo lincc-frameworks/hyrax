@@ -510,6 +510,11 @@ class VisualizeV2(Verb):
             rows: list[dict] = [{"row_index": i} for i in indices]
             provider = self.datasets["visualize"]
 
+            def _norm(key: str, val):
+                # DataProvider always returns the top-level object_id as a string; match that here
+                # while leaving dataset-specific fields in their native types.
+                return str(val) if key == "object_id" else val
+
             # (output key, friendly dataset name, dataset field)
             requests: list[tuple[str, str, str]] = []
             if "object_id" in active_cols:
@@ -531,12 +536,12 @@ class VisualizeV2(Verb):
                     fetched = ds.fetch_columns(indices, sorted({field for _, field in key_fields}))
                     for key, field in key_fields:
                         for row, val in zip(rows, fetched[field], strict=True):
-                            row[key] = val
+                            row[key] = _norm(key, val)
                 else:
                     for key, field in key_fields:
                         getter = _dataset_getters[fn][field]
                         for row, i in zip(rows, indices, strict=True):
-                            row[key] = getter(i)
+                            row[key] = _norm(key, getter(i))
             return rows
 
         def _update_table(
@@ -580,6 +585,12 @@ class VisualizeV2(Verb):
                 return
 
             rows = _fetch_rows(capped_indices, active_cols)
+
+            # A newer selection or column change may have superseded us while fetching; don't
+            # overwrite its table (or _table_df) with stale rows.
+            if should_abort and should_abort():
+                return
+
             if progress_callback:
                 progress_callback(100)
 
@@ -986,6 +997,7 @@ class VisualizeV2(Verb):
 
                 # Table first: it is fast, and the export buttons depend on it. Detail panes call
                 # each dataset's display(), which can take many seconds, so they render afterwards.
+                table_loaded = False
                 try:
                     _update_table(
                         sel,
@@ -994,13 +1006,16 @@ class VisualizeV2(Verb):
                         ),
                         should_abort=lambda: _gen[0] != my_gen,
                     )
+                    table_loaded = True
                 except Exception:
                     logger.error("Loading selected data failed", exc_info=True)
                 finally:
                     _safe_execute(lambda: setattr(_progress_bar, "value", 0))
-                    # Restore the buttons even on error, unless a newer selection owns them.
+                    # Unless a newer selection owns the buttons, reset their labels. Only enable
+                    # export after a successful load: on failure _table_df still holds the previous
+                    # selection's rows, which must not be exported as the current selection.
                     if _gen[0] == my_gen:
-                        _safe_execute(lambda: _set_export_enabled(True))
+                        _safe_execute(lambda ok=table_loaded: _set_export_enabled(ok))
 
                 if _gen[0] != my_gen:
                     return
