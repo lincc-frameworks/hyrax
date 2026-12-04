@@ -20,6 +20,10 @@ results_dir = "./results"
 # Set to `false` by default for development purposes for now
 distributed = false
 
+# Whether to persist data between epochs when multiprocessing.
+# Will not run when data is shuffled or [data_loader][num_workers] is < 0.
+persistent_workers = true
+
 [download]
 # Cut out width in arcseconds.
 sw = "22asec"
@@ -87,6 +91,10 @@ mask = false
 # The name of the model to use. Option are a built-in model class name or import path
 # to an external model. e.g. "HyraxAutoencoder", "user_pkg.model.ExternalModel"
 name = ""
+
+# Moves evaluation of prepare_inputs into the dataloader so parallelization occurs 
+# to the extent config["data_loader"]["num_workers"] permits
+parallel_prepare_inputs = false
 
 
 [model.HyraxAutoencoder]
@@ -562,6 +570,9 @@ seed = false
 
 
 [data_loader]
+# number of workers to use
+num_workers = 0
+
 # The number of data points to load at once.
 batch_size = 512
 
