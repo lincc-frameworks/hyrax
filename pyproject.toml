@@ -45,11 +45,11 @@ dependencies = [
     "numpy", # Used in Holoviews visualization prototype
     "scipy", # Used in Holoviews visualization prototype
     "cython", # Used in Holoviews visualization prototype
-    "mlflow >= 3.16.1", # Used to log training metrics and compare models
+    "mlflow >= 3.18.0", # Used to log training metrics and compare models
     "scikit-learn", # Used to map latent spaces down for t-sne and pca
     "umap-learn", # Used to map latent spaces down to 2d with umap
     "pooch", # Used to download data files
-    "pydantic>=2.13.5,<3.0", # Used for typed configuration schemas
+    "pydantic>=2.14.4,<3.0", # Used for typed configuration schemas
     "onnx", # Used to export models to ONNX format
     "onnxruntime", # Used to run ONNX models
     "onnxscript", # Used to convert PyTorch models to ONNX format
@@ -102,8 +102,8 @@ dev = [
 
 [build-system]
 requires = [
-    "setuptools>=84.0.0", # Used to build and package the Python project
-    "setuptools_scm>=10.2.1", # Gets release version from git. Makes it available programmatically
+    "setuptools_scm>=10.3.4", # Gets release version from git. Makes it available programmatically
+    "setuptools>=84.2.1", # Used to build and package the Python project
 ]
 build-backend = "setuptools.build_meta"
 
