@@ -26,6 +26,78 @@ def _disable_axis_zoom(plot, element):
         axis.major_label_standoff = -20
 
 
+# When True, selection/table/detail-pane work runs inline on the calling thread instead of background
+# threads, so no two threads push Panel/HoloViews updates over the notebook comm at once. Background
+# threads were observed (macOS, Jupyter) to freeze the main plot after the first selection and hide the
+# selection overlay; running inline fixed it. Set to False to restore threaded workers.
+_SYNC_WORKERS = True
+
+# A 3x3in detail pane at 12pt monospace fits roughly this many characters/lines.
+_DETAIL_MAX_LINE_CHARS = 26
+_DETAIL_MAX_LINES = 13
+
+
+def _truncate_line(line: str, max_chars: int) -> str:
+    """Truncate ``line`` to ``max_chars`` characters, ending in an ellipsis if it was cut."""
+    return line if len(line) <= max_chars else line[: max_chars - 1] + "…"
+
+
+def format_item_text(
+    item, max_chars: int = _DETAIL_MAX_LINE_CHARS, max_lines: int = _DETAIL_MAX_LINES
+) -> str:
+    """Format a dataset item as ``key: value`` lines for a detail pane.
+
+    ``object_id`` (if present) is always first and never repeated, then the remaining keys follow
+    alphabetically (case-insensitive). Scalars are printed as-is, strings are truncated to fit on
+    one line, and arrays show their shape and dtype. Items that are not dicts fall back to
+    ``str(item)``.
+
+    Parameters
+    ----------
+    item : Any
+        Typically the dict returned by ``dataset[index]``.
+    max_chars : int
+        Maximum characters per line; longer lines are truncated with an ellipsis.
+    max_lines : int
+        Maximum number of lines; extra keys are replaced by a final ``…`` line.
+
+    Returns
+    -------
+    str
+        The formatted text.
+    """
+    import numpy as np
+
+    if not isinstance(item, dict):
+        return str(item)
+
+    def _fmt(value) -> str:
+        if isinstance(value, str):
+            return value
+        if isinstance(value, (np.ndarray, np.generic)) and np.ndim(value) == 0:
+            value = value.item()
+        if isinstance(value, (bool, int)):
+            return str(value)
+        if isinstance(value, float):
+            return f"{value:.6g}"
+        if hasattr(value, "shape") and hasattr(value, "dtype"):  # arrays / tensors
+            return f"shape={tuple(value.shape)} dtype={value.dtype}"
+        if isinstance(value, dict):
+            return f"dict ({len(value)} keys)"
+        if isinstance(value, (list, tuple)):
+            return f"{type(value).__name__} (len {len(value)})"
+        return str(value)
+
+    keys = sorted(item, key=lambda k: (str(k).lower(), str(k)))
+    if "object_id" in item:
+        keys.remove("object_id")
+        keys.insert(0, "object_id")
+    lines = [_truncate_line(f"{k}: {_fmt(item[k])}", max_chars) for k in keys]
+    if len(lines) > max_lines:
+        lines = [*lines[: max_lines - 1], "…"]
+    return "\n".join(lines)
+
+
 @hyrax_verb
 class VisualizeV2(Verb):
     """Verb to create a hexbin visualization of a 2D latent space."""
@@ -203,9 +275,7 @@ class VisualizeV2(Verb):
             self._keep_alive_cb = None
 
         import math
-        import os
         import threading
-        from concurrent.futures import ThreadPoolExecutor, as_completed
 
         import datashader as ds
         import holoviews as hv
@@ -405,11 +475,11 @@ class VisualizeV2(Verb):
         self.selected_box = pd.DataFrame()
         self.selected_lasso = pd.DataFrame()
         _table_df: list[pd.DataFrame] = [pd.DataFrame()]  # authoritative copy unaffected by user edits
-        _existing_pool = getattr(self, "_selection_table_pool", None)
-        if _existing_pool is not None:
-            _existing_pool.shutdown(wait=False, cancel_futures=True)
-        self._selection_table_pool = ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1))
-        _pool = self._selection_table_pool
+
+        # In a plain notebook there is no server loop, so widget mutations from worker threads run
+        # inline and push over the Jupyter comm. Each push is several comm messages, so concurrent
+        # pushes from different threads interleave and corrupt the stream. Serialize them.
+        _ui_lock = threading.RLock()
 
         def _safe_execute(fn):
             """Schedule a UI-mutating callable on the Panel IOLoop (thread-safe).
@@ -421,22 +491,58 @@ class VisualizeV2(Verb):
             if pn.state.curdoc is not None:
                 pn.state.execute(fn)
             else:
-                fn()
+                with _ui_lock:
+                    fn()
 
-        def _make_fetcher(active_cols: list[str]):
-            """Return a row-fetching callable for the given active columns."""
-            top_level = [c for c in active_cols if c == "object_id"]
-            nested = [(c.split(".", 1)[0], c.split(".", 1)[1]) for c in active_cols if "." in c]
+        def _spawn(target, *args) -> None:
+            """Run ``target`` on a daemon thread, or inline when ``_SYNC_WORKERS`` is set."""
+            if _SYNC_WORKERS:
+                target(*args)
+            else:
+                threading.Thread(target=target, args=args, daemon=True).start()
 
-            def _fetch_row(idx):
-                row: dict = {"row_index": idx}
-                if top_level:
-                    row["object_id"] = self.datasets["visualize"][idx].get("object_id")
-                for fn, field in nested:
-                    row[f"{fn}.{field}"] = _dataset_getters[fn][field](idx)
-                return row
+        def _fetch_rows(indices: list[int], active_cols: list[str]) -> list[dict]:
+            """Fetch the active columns for many rows.
 
-            return _fetch_row
+            Datasets exposing a batched ``fetch_columns`` accessor (e.g. ``ResultDataset``) are read with
+            a single call per dataset; others fall back to their per-row ``get_<field>`` getters.
+            """
+            rows: list[dict] = [{"row_index": i} for i in indices]
+            provider = self.datasets["visualize"]
+
+            def _norm(key: str, val):
+                # DataProvider always returns the top-level object_id as a string; match that here
+                # while leaving dataset-specific fields in their native types.
+                return str(val) if key == "object_id" else val
+
+            # (output key, friendly dataset name, dataset field)
+            requests: list[tuple[str, str, str]] = []
+            if "object_id" in active_cols:
+                requests.append(
+                    ("object_id", provider.primary_dataset, provider.primary_dataset_id_field_name)
+                )
+            for c in active_cols:
+                if "." in c:
+                    fn, field = c.split(".", 1)
+                    requests.append((c, fn, field))
+
+            by_dataset: dict[str, list[tuple[str, str]]] = {}
+            for key, fn, field in requests:
+                by_dataset.setdefault(fn, []).append((key, field))
+
+            for fn, key_fields in by_dataset.items():
+                ds = provider.prepped_datasets[fn]
+                if hasattr(ds, "fetch_columns"):
+                    fetched = ds.fetch_columns(indices, sorted({field for _, field in key_fields}))
+                    for key, field in key_fields:
+                        for row, val in zip(rows, fetched[field], strict=True):
+                            row[key] = _norm(key, val)
+                else:
+                    for key, field in key_fields:
+                        getter = _dataset_getters[fn][field]
+                        for row, i in zip(rows, indices, strict=True):
+                            row[key] = _norm(key, getter(i))
+            return rows
 
         def _update_table(
             sel: pd.DataFrame,
@@ -474,26 +580,19 @@ class VisualizeV2(Verb):
                 _safe_execute(_apply_no_cols)
                 return
 
-            _fetch_row = _make_fetcher(active_cols)
-
-            total = len(capped_indices)
-            _progress_step = max(1, total // 100)
-
-            # Bail out before submitting any futures if already stale
+            # Bail out before fetching if already stale
             if should_abort and should_abort():
                 return
 
-            futures = {_pool.submit(_fetch_row, idx): i for i, idx in enumerate(capped_indices)}
-            rows: list = [None] * total
-            for done, future in enumerate(as_completed(futures)):
-                if should_abort and should_abort():
-                    # Cancel all queued-but-not-started futures to drain the pool backlog
-                    for f in futures:
-                        f.cancel()
-                    return
-                rows[futures[future]] = future.result()
-                if progress_callback and (done % _progress_step == 0 or done == total - 1):
-                    progress_callback(int((done + 1) / total * 100))
+            rows = _fetch_rows(capped_indices, active_cols)
+
+            # A newer selection or column change may have superseded us while fetching; don't
+            # overwrite its table (or _table_df) with stale rows.
+            if should_abort and should_abort():
+                return
+
+            if progress_callback:
+                progress_callback(100)
 
             display_df = pd.DataFrame(rows).reset_index(drop=True)
             _table_df[0] = display_df.copy()
@@ -529,8 +628,12 @@ class VisualizeV2(Verb):
                     should_abort=lambda: _gen[0] != my_gen,
                 )
                 _safe_execute(lambda: setattr(_progress_bar, "value", 0))
+                # The selection worker may have been orphaned by the generation bump above,
+                # so make sure the export buttons end up enabled.
+                if _gen[0] == my_gen:
+                    _safe_execute(lambda: _set_export_enabled(True))
 
-            threading.Thread(target=_run, daemon=True).start()
+            _spawn(_run)
 
         col_selector.param.watch(_on_col_selector_change, "value")
 
@@ -573,7 +676,11 @@ class VisualizeV2(Verb):
             fig.subplots_adjust(**_detail_layout)
             return fig
 
+        _max_text_chars = 600  # about what fits in a 3x3in pane; longer text makes matplotlib very slow
+
         def _make_text_fig(text, index):
+            if len(text) > _max_text_chars:
+                text = text[:_max_text_chars].rstrip() + " …"
             fig = mpl_figure.Figure(figsize=(3, 3))
             ax = fig.add_subplot(111)
             ax.set_facecolor("#f8f8f8")
@@ -638,7 +745,7 @@ class VisualizeV2(Verb):
             dataset_name = _tab_names[tab_index]
             dataset = _prepped_datasets[dataset_name]
             if not callable(getattr(dataset, "display", None)):
-                fig = _make_text_fig(str(dataset[index]), index)
+                fig = _make_text_fig(format_item_text(dataset[index]), index)
             else:
                 _fignums_before = set(plt.get_fignums())
                 try:
@@ -666,16 +773,63 @@ class VisualizeV2(Verb):
             fig.subplots_adjust(**_detail_layout)
             return fig
 
-        def _update_detail_panes(indices):
-            def _apply():
-                for tab_index, tab_panes in enumerate(detail_panes):
-                    for i, pane in enumerate(tab_panes):
-                        pane.object = _make_detail_fig(indices[i] if i < len(indices) else None, tab_index)
+        # Only the active tab is rendered; other tabs render when first shown. ``token`` changes
+        # whenever the page/selection changes, marking every tab's content stale.
+        _detail_state: dict = {"token": 0, "indices": [], "rendered": {}}
 
+        def _run_ui(fn):
             if pn.state.curdoc is not None:
-                pn.state.execute(_apply)
+                pn.state.execute(fn)
             else:
-                _apply()
+                with _ui_lock:
+                    fn()
+
+        # One detail render at a time: display() and matplotlib/pyplot state are not thread-safe.
+        _render_lock = threading.Lock()
+
+        def _render_tab(tab_index: int, token: int) -> None:
+            with _render_lock:
+                if _detail_state["token"] != token or _detail_state["rendered"].get(tab_index) == token:
+                    return  # superseded, or already rendered while we waited for the lock
+                indices = _detail_state["indices"]
+                for i, pane in enumerate(detail_panes[tab_index]):
+                    if _detail_state["token"] != token:
+                        return
+                    index = indices[i] if i < len(indices) else None
+                    # Slow part (display + figure construction) runs outside the UI lock so other
+                    # widget updates (table, buttons) are not blocked behind it.
+                    fig = _make_detail_fig(index, tab_index)
+
+                    def _assign(pane=pane, fig=fig):
+                        pane.object = fig
+
+                    _run_ui(_assign)
+                _detail_state["rendered"][tab_index] = token
+
+        def _update_detail_panes(indices):
+            _detail_state["token"] += 1
+            _detail_state["indices"] = list(indices)
+            _detail_state["rendered"] = {}
+            token = _detail_state["token"]
+            active = detail_tabs.active
+
+            def _reset_inactive():
+                # Don't leave the previous selection's images showing on tabs not yet re-rendered.
+                for tab_index, tab_panes in enumerate(detail_panes):
+                    if tab_index != active:
+                        for pane in tab_panes:
+                            pane.object = _make_placeholder_fig()
+
+            _run_ui(_reset_inactive)
+            _render_tab(active, token)
+
+        def _on_detail_tab_change(event):
+            tab_index, token = event.new, _detail_state["token"]
+            if not _detail_state["indices"] or _detail_state["rendered"].get(tab_index) == token:
+                return
+            _spawn(_render_tab, tab_index, token)
+
+        detail_tabs.param.watch(_on_detail_tab_change, "active")
 
         # ── Pagination controls ───────────────────────────────────────────────
         _page_state: dict = {"page": 0, "indices": []}
@@ -764,12 +918,7 @@ class VisualizeV2(Verb):
             lasso_el = Polygons([]).opts(apply_ranges=False)
 
             if bounds_changed or (geometry_changed and geometry is not None):
-                export_btn.icon = ""
-                export_btn.name = "Export table to selected_points"
-                export_btn.disabled = True
-                export_all_btn.icon = ""
-                export_all_btn.name = "Export all to selected_points"
-                export_all_btn.disabled = True
+                _set_export_enabled(False)
 
             if bounds_changed:
                 self.selected_lasso = pd.DataFrame()
@@ -828,10 +977,9 @@ class VisualizeV2(Verb):
                     _page_state["page"] = 0
                     _page_state["indices"] = []
                     _render_page()
-                    export_btn.disabled = False
-                    export_all_btn.disabled = False
+                    _set_export_enabled(True)
                 else:
-                    threading.Thread(target=_do_selection_work, args=(sel, my_gen), daemon=True).start()
+                    _spawn(_do_selection_work, sel, my_gen)
 
             return box_el * lasso_el
 
@@ -847,34 +995,39 @@ class VisualizeV2(Verb):
                 if _gen[0] != my_gen:
                     return
 
-                # Render detail panes immediately — indices are available now,
-                # before the (slower) table fetch begins.
+                # Table first: it is fast, and the export buttons depend on it. Detail panes call
+                # each dataset's display(), which can take many seconds, so they render afterwards.
+                table_loaded = False
+                try:
+                    _update_table(
+                        sel,
+                        progress_callback=lambda pct: _safe_execute(
+                            lambda p=pct: setattr(_progress_bar, "value", p)
+                        ),
+                        should_abort=lambda: _gen[0] != my_gen,
+                    )
+                    table_loaded = True
+                except Exception:
+                    logger.error("Loading selected data failed", exc_info=True)
+                finally:
+                    _safe_execute(lambda: setattr(_progress_bar, "value", 0))
+                    # Unless a newer selection owns the buttons, reset their labels. Only enable
+                    # export after a successful load: on failure _table_df still holds the previous
+                    # selection's rows, which must not be exported as the current selection.
+                    if _gen[0] == my_gen:
+                        _safe_execute(lambda ok=table_loaded: _set_export_enabled(ok))
+
+                if _gen[0] != my_gen:
+                    return
+
                 try:
                     _page_state["page"] = 0
                     _page_state["indices"] = list(sel.index)
                     _render_page()
                 except Exception:
-                    pass  # never let detail-pane errors break status cleanup
-
-                if _gen[0] != my_gen:
-                    return
-
-                _update_table(
-                    sel,
-                    progress_callback=lambda pct: _safe_execute(
-                        lambda p=pct: setattr(_progress_bar, "value", p)
-                    ),
-                    should_abort=lambda: _gen[0] != my_gen,
-                )
-
-                def _finish_loading():
-                    export_btn.name = "Export table to selected_points"
-                    export_btn.disabled = False
-                    export_all_btn.disabled = False
-
-                _safe_execute(_finish_loading)
-            finally:
-                _safe_execute(lambda: setattr(_progress_bar, "value", 0))
+                    logger.error("Rendering detail panes failed", exc_info=True)
+            except Exception:
+                logger.error("Selection worker failed", exc_info=True)
 
         selection_dmap = DynamicMap(selection_overlay, streams=[bounds_stream, lasso_stream])
 
@@ -884,6 +1037,7 @@ class VisualizeV2(Verb):
             button_type="primary",
             width=300,
             icon="",
+            disabled=True,
         )
 
         def _on_export(event):
@@ -923,22 +1077,14 @@ class VisualizeV2(Verb):
                 _safe_execute(_done_early)
                 return
 
-            _fetch_row = _make_fetcher(active_cols)
-
             all_indices = list(sel.index)
             total = len(all_indices)
-            # Submit futures in chunks to avoid allocating millions of Future objects at once,
-            # which would exhaust RAM for large selections.
+            # Fetch in chunks to bound memory per Lance take and to report progress.
             _chunk_size = 1000
-            rows: list = [None] * total
+            rows: list = []
             for chunk_start in range(0, total, _chunk_size):
                 chunk_end = min(chunk_start + _chunk_size, total)
-                chunk_indices = all_indices[chunk_start:chunk_end]
-                chunk_futures = {
-                    _pool.submit(_fetch_row, idx): chunk_start + i for i, idx in enumerate(chunk_indices)
-                }
-                for future in as_completed(chunk_futures):
-                    rows[chunk_futures[future]] = future.result()
+                rows.extend(_fetch_rows(all_indices[chunk_start:chunk_end], active_cols))
                 pct = int(chunk_end / total * 100)
                 _safe_execute(lambda p=pct: setattr(_progress_bar, "value", p))
 
@@ -963,9 +1109,18 @@ class VisualizeV2(Verb):
             export_all_btn.icon = ""
             export_all_btn.name = f"Fetching all {len(sel):,} rows..."
             _progress_bar.value = 0
-            threading.Thread(target=_do_export_all, args=(sel,), daemon=True).start()
+            _spawn(_do_export_all, sel)
 
         export_all_btn.on_click(_on_export_all)
+
+        def _set_export_enabled(enabled: bool) -> None:
+            """Reset both export buttons to their idle labels and enable/disable them."""
+            export_btn.icon = ""
+            export_btn.name = "Export table to selected_points"
+            export_btn.disabled = not enabled
+            export_all_btn.icon = ""
+            export_all_btn.name = "Export all to selected_points"
+            export_all_btn.disabled = not enabled
 
         # ── Layout ────────────────────────────────────────────────────────────
         combined = (plot * selection_dmap).opts(

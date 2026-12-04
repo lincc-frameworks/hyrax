@@ -424,3 +424,53 @@ def test_iteration(tmp_path, sample_data):
         count += 1
 
     assert count == len(data)
+
+
+@pytest.fixture
+def multi_column_dataset(tmp_path):
+    """ResultDataset with a 2x2 float32 column, an int64 scalar column, and object_id."""
+    n = 4
+    emb = np.arange(n * 4, dtype=np.float32).reshape(n, 2, 2)
+    label = np.arange(10, 10 + n, dtype=np.int64)
+
+    writer = ResultDatasetWriter(tmp_path)
+    writer.write_batch(np.array([f"obj_{i}" for i in range(n)]), {"emb": emb, "label": label})
+    writer.commit()
+    return ResultDataset(hyrax.Hyrax().config, tmp_path), emb, label
+
+
+def test_fetch_columns_roundtrip(multi_column_dataset):
+    """fetch_columns projects columns and honors index order, repeats, and empty input."""
+    dataset, emb, label = multi_column_dataset
+    idx = [3, 0, 3, 1]  # reordered and repeated
+
+    out = dataset.fetch_columns(idx, ["label", "emb", "object_id"])
+    assert set(out) == {"label", "emb", "object_id"}
+    assert out["emb"].shape == (4, 2, 2) and out["emb"].dtype == np.float32
+    assert out["label"].shape == (4,) and out["label"].dtype == np.int64
+    np.testing.assert_array_equal(out["emb"], emb[idx])
+    np.testing.assert_array_equal(out["label"], label[idx])
+    assert out["object_id"] == [f"obj_{i}" for i in idx]
+
+    # A scalar index drops the row axis.
+    single = dataset.fetch_columns(2, ["label", "emb", "object_id"])
+    assert single["emb"].shape == (2, 2)
+    np.testing.assert_array_equal(single["emb"], emb[2])
+    assert single["label"] == label[2]
+    assert single["object_id"] == "obj_2"
+
+    # Only the requested column is returned.
+    assert set(dataset.fetch_columns([0], ["label"])) == {"label"}
+
+    # Empty input yields empty results with the right trailing shape.
+    empty = dataset.fetch_columns([], ["emb", "object_id"])
+    assert empty["emb"].shape == (0, 2, 2)
+    assert empty["object_id"] == []
+
+
+@pytest.mark.parametrize("bad_idx", [[-1], [0, 4]])
+def test_fetch_columns_out_of_range(multi_column_dataset, bad_idx):
+    """fetch_columns raises IndexError for negative or too-large indices."""
+    dataset, _, _ = multi_column_dataset
+    with pytest.raises(IndexError):
+        dataset.fetch_columns(bad_idx, ["label"])
