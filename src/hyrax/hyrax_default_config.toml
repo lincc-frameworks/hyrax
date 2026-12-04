@@ -20,6 +20,10 @@ results_dir = "./results"
 # Set to `false` by default for development purposes for now
 distributed = false
 
+# Whether to persist data between epochs when multiprocessing.
+# Will not run when data is shuffled or [data_loader][num_workers] is < 0.
+persistent_workers = true
+
 [download]
 # Cut out width in arcseconds.
 sw = "22asec"
@@ -87,6 +91,10 @@ mask = false
 # The name of the model to use. Option are a built-in model class name or import path
 # to an external model. e.g. "HyraxAutoencoder", "user_pkg.model.ExternalModel"
 name = ""
+
+# Moves evaluation of prepare_inputs into the dataloader so parallelization occurs 
+# to the extent config["data_loader"]["num_workers"] permits
+parallel_prepare_inputs = false
 
 
 [model.HyraxAutoencoder]
@@ -239,7 +247,16 @@ max_sequence_length = 256
 #   false        -> leave raw fluxes alone
 # Raw fluxes span orders of magnitude across bands and objects, and TS2Vec applies no
 # normalization of its own, so disabling this will usually stall training.
+# The scale is floored at the object's median flux error, so a bright, quiet star is not
+# divided by a scale close to zero.
 normalize = "median_mad"
+
+# After normalization, the flux and flux-error channels are clipped to +-clip_sigma (in units
+# of the per-object scale). One bad measurement on a high signal-to-noise star can otherwise
+# come out at 1e5 sigma; the contrastive loss squares that, and the single resulting gradient
+# stalls AdamW for thousands of batches. Set to false to disable. No effect when
+# normalize = false.
+clip_sigma = 20.0
 
 
 [criterion]
@@ -553,6 +570,9 @@ seed = false
 
 
 [data_loader]
+# number of workers to use
+num_workers = 0
+
 # The number of data points to load at once.
 batch_size = 512
 
