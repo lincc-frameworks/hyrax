@@ -521,7 +521,6 @@ class VisualizeV2(Verb):
                 capped_indices = list(sel.index[:max_table_rows])
                 if active_cols:
                     display_df = pd.DataFrame(_fetch_rows(capped_indices, active_cols))
-                    _progress_bar.value = 100
                 else:
                     display_df = pd.DataFrame({"row_index": capped_indices})
                 title = f"### Selected Points — {len(sel):,}"
@@ -535,14 +534,10 @@ class VisualizeV2(Verb):
         # Re-fetch columns whenever the selector changes
         def _on_col_selector_change(_e):
             sel = self.selected_box if not self.selected_box.empty else self.selected_lasso
-            if sel.empty:
-                _update_table(sel)
-                return
-            _progress_bar.value = 0
             _update_table(sel)
-            _progress_bar.value = 0
-            # The table now reflects the new columns, so reset any stale "Exported" labels.
-            _set_export_enabled(True)
+            if not sel.empty:
+                # The table now reflects the new columns, so reset any stale "Exported" labels.
+                _set_export_enabled(True)
 
         col_selector.param.watch(_on_col_selector_change, "value")
 
@@ -776,8 +771,6 @@ class VisualizeV2(Verb):
         _refresh_pagination_widgets()  # initialise the page-number buttons
 
         # ── Selection overlay callback ────────────────────────────────────────
-        _progress_bar = pn.indicators.Progress(width=_total_width, value=0, max=100, bar_color="info")
-
         _prev = {"bounds": (0, 0, 0, 0), "geometry": None}
 
         def selection_overlay(bounds, geometry):
@@ -861,7 +854,6 @@ class VisualizeV2(Verb):
             return box_el * lasso_el
 
         def _do_selection_work(sel: "pd.DataFrame") -> None:
-            _progress_bar.value = 0
             export_btn.name = "Loading selected data..."
 
             # Table first: it is fast, and the export buttons depend on it. Detail panes call
@@ -873,7 +865,6 @@ class VisualizeV2(Verb):
             except Exception:
                 logger.error("Loading selected data failed", exc_info=True)
             finally:
-                _progress_bar.value = 0
                 # Only enable export after a successful load: on failure _table_df still holds the
                 # previous selection's rows, which must not be exported as the current selection.
                 _set_export_enabled(table_loaded)
@@ -924,19 +915,15 @@ class VisualizeV2(Verb):
             export_all_btn.disabled = True
             export_all_btn.icon = ""
             export_all_btn.name = f"Fetching all {len(sel):,} rows..."
-            _progress_bar.value = 0
 
             active_cols: list[str] = col_selector.value
             all_indices = list(sel.index)
             if active_cols:
-                total = len(all_indices)
-                # Fetch in chunks to bound memory per Lance take and to report progress.
+                # Fetch in chunks to bound memory per Lance take.
                 _chunk_size = 1000
                 rows: list = []
-                for chunk_start in range(0, total, _chunk_size):
-                    chunk_end = min(chunk_start + _chunk_size, total)
-                    rows.extend(_fetch_rows(all_indices[chunk_start:chunk_end], active_cols))
-                    _progress_bar.value = int(chunk_end / total * 100)
+                for start in range(0, len(all_indices), _chunk_size):
+                    rows.extend(_fetch_rows(all_indices[start : start + _chunk_size], active_cols))
                 full_df = pd.DataFrame(rows)
             else:
                 full_df = pd.DataFrame({"row_index": all_indices})
@@ -946,7 +933,6 @@ class VisualizeV2(Verb):
             export_all_btn.icon = "check-lg"
             export_all_btn.name = f"Exported {len(full_df):,} rows to selected_points"
             export_all_btn.disabled = False
-            _progress_bar.value = 0
 
         export_all_btn.on_click(_on_export_all)
 
@@ -986,7 +972,6 @@ class VisualizeV2(Verb):
         pane = pn.Column(
             combined,
             _cmap_slider,
-            _progress_bar,
             pn.Row(
                 _col_selector_col,
                 pn.Spacer(width=20),
