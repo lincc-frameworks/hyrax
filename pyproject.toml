@@ -65,6 +65,7 @@ dependencies = [
     "pyarrow", # Used by lancedb for data interchange
     "pylance", # Used by lancedb for Lance dataset access
     "confluent-kafka", # Kafka consumer used by KafkaStreamDataset
+    "google-cloud-pubsub", # Pub/Sub subscriber used by PubSubStreamDataset
     "lsdb", # Used by LSDBStreamDataset
 ]
 

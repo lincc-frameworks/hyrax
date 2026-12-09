@@ -528,6 +528,38 @@ credentials_file = false
 [data_set.KafkaStreamDataset.consumer_options]
 
 
+[data_set.PubSubStreamDataset]
+# Name of the Google Pub/Sub topic to read (just the name, not the full path). Must be set.
+topic_name = false
+
+# Google Cloud project that owns the topic. Set to false when the topic is in your own
+# project (`user_projectid`).
+topic_projectid = false
+
+# Your Google Cloud project. The subscription is created in, and billed to, this project.
+# Must be set.
+user_projectid = false
+
+# Path to a service account key (JSON) file. When false, Application Default Credentials
+# are used, e.g. from `gcloud auth application-default login`.
+user_credentials_path = false
+
+# Name of the subscription, in `user_projectid`, that messages are read through. It is
+# created on first use if it does not exist; when false it is named "hyrax-<topic_name>".
+# A subscription only receives messages published after it was created and remembers what
+# has been acknowledged, so re-using a name resumes where the previous run stopped. NOTE
+# two concurrent runs sharing a subscription split its messages between them.
+subscription_name = false
+
+# Once a batch of messages has been processed downstream, acknowledge it so Pub/Sub does
+# not deliver it again. Setting to false disables acknowledging - used for testing to
+# replay the stream.
+ack_after_batch = true
+
+# Maximum seconds to wait before flushing a partial (smaller than batch_size) batch.
+batch_flush_timeout = 5.0
+
+
 [data_set.LSDBStreamDataset]
 # Which lsdb stream to build over the catalog:
 #   "catalog"  -> lsdb.streams.CatalogStream, a single finite pass over every partition.
