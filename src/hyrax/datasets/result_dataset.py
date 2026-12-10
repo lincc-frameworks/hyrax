@@ -110,7 +110,9 @@ class ResultDatasetWriter:
         """Finalize the write by optimizing the LanceDB table."""
         if self.batch_count > 0:
             logger.info(f"Optimizing Lance table after {self.batch_count} batches")
-            lancedb.connect(str(self.lance_dir)).open_table(TABLE_NAME).optimize()
+            table = lancedb.connect(str(self.lance_dir)).open_table(TABLE_NAME)
+            table.optimize()
+            table.create_scalar_index("object_id", index_type="BTREE")
             logger.info("Lance table optimization complete")
 
     def _create_schema(self, sample_data: Union[dict[str, np.ndarray], np.ndarray]):

@@ -18,6 +18,8 @@ from hyrax.verbs.engine import Engine
 from hyrax.verbs.prepare import Prepare
 from hyrax.verbs.reduce_dimensions import ReduceDimensions
 from hyrax.verbs.create_splits import CreateSplits
+from hyrax.verbs.create_index import CreateIndex
+from hyrax.verbs.query_index import QueryIndex
 from hyrax.verbs.verb_registry import Verb
 from hyrax.verbs.verb_registry import all_class_verbs, all_verbs, fetch_verb_class, is_verb_class
 
@@ -45,4 +47,6 @@ __all__ = [
     "Engine",
     "Prepare",
     "CreateSplits",
+    "CreateIndex",
+    "QueryIndex",
 ]
