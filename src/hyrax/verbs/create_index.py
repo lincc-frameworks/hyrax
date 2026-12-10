@@ -21,10 +21,10 @@ class CreateIndex(Verb):
         """Setup the argument parser for the create_index verb."""
         parser.add_argument(
             "-i",
-            "--input_dir",
+            "--input-dir",
             type=str,
             required=False,
-            default="",
+            default=None,
             help="Directory containing the inference results dataset",
         )
         parser.add_argument(
