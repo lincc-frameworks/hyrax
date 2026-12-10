@@ -86,4 +86,5 @@ class CreateIndex(Verb):
         )
 
         # Create and return the vector database
-        return LanceDB(config).create(column)
+        LanceDB(config).create(column)
+        logger.info(f"Finished creating vector index for column `{column}`.")
