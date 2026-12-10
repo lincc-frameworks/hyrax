@@ -1,5 +1,6 @@
 import logging
 from pathlib import Path
+from typing import Union
 
 from hyrax.vector_dbs.lancedb_impl import LanceDB
 from hyrax.verbs.verb_registry import Verb, hyrax_verb
@@ -27,7 +28,7 @@ class CreateIndex(Verb):
             help="Directory containing the inference results dataset",
         )
         parser.add_argument(
-            "-c", "--column", type=str, required=False, default="data", help="Column name for the embeddings"
+            "--column", type=str, required=False, default="data", help="Column name for the embeddings"
         )
 
     def run_cli(self, args=None):
@@ -42,16 +43,17 @@ class CreateIndex(Verb):
 
         self.run(input_dir, column)
 
-    def run(self, input_dir: str, column: str):
+    def run(self, input_dir: Union[Path, str] | None = None, column: str = "data"):
         """
         Create a vector index for the embeddings in the specified Lance dataset column.
 
         Parameters
         ----------
-        input_dir : str
-            The directory containing the inference results dataset.
+        input_dir : str or Path
+            The directory containing the inference results dataset. Defaults to
+            the most recent infer results directory.
         column : str
-            The name of the column containing the embeddings.
+            The name of the column containing the embeddings. Defaults to "data".
         """
         from hyrax.config_utils import find_most_recent_results_dir
         from hyrax.context import update_context

@@ -20,7 +20,6 @@ class QueryIndex(Verb):
     @staticmethod
     def setup_parser(parser: ArgumentParser):
         """Stub parser setup for the query_index verb."""
-        logger.error("Database connection is not supported from the command line.")
 
     def run_cli(self, args: Namespace | None = None):
         """Stub CLI implementation"""
@@ -33,10 +32,7 @@ class QueryIndex(Verb):
         ----------
         database_dir : str or Path, Optional
             The directory containing the database that will be connected to.
-            If None, attempt to connect to the most recently created `...-vector-db-...`
-            directory. If specified, it can point to either an empty directory
-            or a directory containing an existing vector database. If the latter, the
-            database will be updated with the new vectors.
+            Defaults to the most recent infer results directory.
         """
         from hyrax.config_utils import find_most_recent_results_dir
         from hyrax.context import update_context
@@ -46,21 +42,18 @@ class QueryIndex(Verb):
         # Attempt to find the directory containing the vector database. Check for
         # the database_dir argument first, then check the config file for
         # vector_db.vector_db_dir, and finally check for the most recently
-        # created vector-db directory.
+        # created infer directory.
         vector_db_dir = None
         if database_dir is not None:
             vector_db_dir = database_dir
         elif config["vector_db"]["vector_db_dir"]:
             vector_db_dir = config["vector_db"]["vector_db_dir"]
         else:
-            vector_db_dir = find_most_recent_results_dir(config, "vector-db")
+            vector_db_dir = find_most_recent_results_dir(config, "infer")
 
         vector_db_path = Path(vector_db_dir).resolve()
         if not vector_db_path.is_dir():
-            raise RuntimeError(
-                f"Database directory {str(vector_db_path)} does not exist. \
-                    Have you run `hyrax.save_to_database(output_dir={vector_db_path})`?"
-            )
+            raise RuntimeError(f"Database directory {str(vector_db_path)} does not exist.")
 
         # Point the run context at the database directory so the database can find
         # it. The database holds on to this context, so the connection we hand back

@@ -79,6 +79,12 @@ class SaveToDatabase(Verb):
         )
         from hyrax.vector_dbs.vector_db_factory import vector_db_factory
 
+        logger.warning(
+            "The `save_to_database` verb will be deprecated in a future release."
+            "Going forward, please use the `create_index` verb and set"
+            ' `h.set_config("vector_db.name", "lance")` to use Lance as the vector database backend.'
+        )
+
         config = deepcopy(self.config)
 
         # Attempt to find the directory containing inference results. Check for

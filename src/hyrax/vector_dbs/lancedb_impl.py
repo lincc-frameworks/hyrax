@@ -17,7 +17,8 @@ class LanceDB(VectorDB):
 
         self.config = config
 
-        # We should get these two parameters from the config if available
+        # leave as hard coded for now, need to determine if/how to make these
+        # parameters available to users
         self.distance_metric = "l2"
         self.index_type = "IVF_HNSW_FLAT"
 
@@ -31,6 +32,11 @@ class LanceDB(VectorDB):
             self.lance_directory = Path(self.results_dir) / _LANCE_DB_DIR
             self.db = lancedb.connect(self.lance_directory)
             self.table = self.db.open_table("results")
+
+    def _check_column_exists(self, column: str):
+        """Raise a RuntimeError if ``column`` is not present in the table."""
+        if column not in self.table.schema.names:
+            raise RuntimeError(f'Column "{column}" does not exist in the table.')
 
     @staticmethod
     def _supports_vector_index(dtype: pa.DataType) -> bool:
@@ -68,8 +74,7 @@ class LanceDB(VectorDB):
         self.connect()
 
         # Make sure that the requested column exists
-        # if column not in self.table.schema.names:
-        #     raise RuntimeError(f"Column {column} does not exist in the table.")
+        self._check_column_exists(column)
 
         # Make sure that the column is not a scalar column
         if not self._supports_vector_index(self.table.schema.field(column).type):
@@ -153,9 +158,7 @@ class LanceDB(VectorDB):
         """
 
         self.connect()
-
-        if column not in self.table.schema.names:
-            raise RuntimeError(f'Column "{column}" does not exist in the table.')
+        self._check_column_exists(column)
 
         ret_val = self.table.search(np.atleast_2d(vector), vector_column_name=column).limit(k).to_pandas()
 
@@ -187,6 +190,7 @@ class LanceDB(VectorDB):
         """
 
         self.connect()
+        self._check_column_exists(column)
 
         if not ids:
             return {}

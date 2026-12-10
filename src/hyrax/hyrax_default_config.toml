@@ -614,7 +614,7 @@ min_batch_size = false
 
 [vector_db]
 # The type of vector db to use. Use "false" to disable vector database.
-name = "chromadb"
+name = "lance"
 
 # The directory where the vector database will be stored. Use "false" to create
 # a new vector database in a timestamped directory. Otherwise set to a path.

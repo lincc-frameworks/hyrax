@@ -47,7 +47,11 @@ class VectorDB(ABC):
 
     @abstractmethod
     def insert(self, ids: list[Union[str, int]], vectors: list[np.ndarray]):
-        """Insert a batch of vectors into the database.
+        """DEPRECATION NOTICE: This method is unnecessary for the lance vector
+        database, and should be removed when we deprecate `save_to_database`
+        and `database_connection`.
+
+        Insert a batch of vectors into the database.
 
         Parameters
         ----------
