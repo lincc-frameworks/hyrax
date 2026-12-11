@@ -58,13 +58,13 @@ class InferStream(Verb):
             A context manager / session object. Iterate it (data-source driven) or call
             ``session.process(batch)`` (manual); call ``session.close()`` when done.
         """
-        from ignite.distributed import auto_model
         from ignite.distributed import device as idist_device
 
         from hyrax.config_utils import create_results_dir, log_runtime_config
         from hyrax.datasets.result_factories import load_results_dataset
         from hyrax.models.model_utils import load_model_weights
         from hyrax.pytorch_ignite import (
+            _auto_model,
             create_process_func,
             create_save_batch_callback,
             dist_data_loader,
@@ -102,7 +102,9 @@ class InferStream(Verb):
         # load weights, save the model and place the model on the correct device.
         load_model_weights(config, model, "infer_stream")
         model.save(results_dir / "inference_weights.pth")
-        model = auto_model(model)
+        # _auto_model, not ignite's auto_model: with several GPUs visible, ignite wraps the model
+        # in DataParallel, which hides infer_batch. This runs as one process on one GPU, like infer.
+        model = _auto_model(model)
 
         logger.info(f"Saving infer_stream results at: {results_dir}")
 

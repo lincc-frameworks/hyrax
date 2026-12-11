@@ -185,6 +185,24 @@ def test_infer_stream_iterates_streaming_dataset(tmp_path, monkeypatch):
     assert sorted(seen_ids) == ["id0", "id1", "id2"]
 
 
+def test_infer_stream_runs_on_a_multi_gpu_machine(tmp_path, monkeypatch, multi_gpu_auto_model):
+    """With several GPUs visible, ignite wraps the model in DataParallel; infer_stream must undo that.
+
+    A DataParallel wrapper hides infer_batch, so the session could not be built.
+    """
+    h = _build_stream_config(tmp_path)
+    _record_consumers(monkeypatch, [_msg(f"id{i}", [[float(i)]]) for i in range(3)])
+
+    seen_ids = []
+    with h.infer_stream() as session:
+        for batch, results in session:
+            ids = list(batch["object_id"])
+            seen_ids.extend(ids)
+            assert results.shape[0] == len(ids)
+
+    assert sorted(seen_ids) == ["id0", "id1", "id2"]
+
+
 def test_process_returns_array_for_tensor_model(tmp_path):
     """Manual process() returns a numpy array when infer_batch returns a single tensor."""
     h = _build_manual_config(tmp_path, "HyraxLoopback")

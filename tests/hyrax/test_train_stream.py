@@ -289,6 +289,41 @@ def test_warm_start_weights_are_loaded_for_the_train_stream_section(tmp_path, mo
         session.close()
 
 
+def test_train_stream_runs_on_a_multi_gpu_machine(tmp_path, monkeypatch, multi_gpu_auto_model):
+    """With several GPUs visible, ignite wraps the model in DataParallel; train_stream must undo that.
+
+    A DataParallel wrapper hides train_batch, save and load, so the session could not be built.
+    """
+    from torch.nn import DataParallel
+
+    h = _stream_hyrax(tmp_path, monkeypatch)
+
+    seen_ids = []
+    with h.train_stream() as session:
+        assert not isinstance(session._model, DataParallel)
+        for batch, metrics in session:
+            seen_ids.extend(list(batch["object_id"]))
+            assert "loss" in metrics
+        results_dir = session._results_dir
+
+    assert sorted(seen_ids) == ["id0", "id1", "id2"]
+    assert (results_dir / "example_model.pth").exists()
+
+
+def test_train_stream_warm_start_on_a_multi_gpu_machine(tmp_path, monkeypatch, multi_gpu_auto_model):
+    """Warm-start weights load into the bare model, before any device wrapper is applied."""
+    h = _stream_hyrax(tmp_path, monkeypatch)
+    weights = tmp_path / "warm_start.pth"
+    weights.write_text("")  # HyraxLoopback.load is a no-op; contents are irrelevant
+    h.config["train_stream"]["model_weights_file"] = str(weights)
+
+    with h.train_stream() as session:
+        for _batch, metrics in session:
+            assert "loss" in metrics
+
+    assert h.config["train_stream"]["model_weights_file"] == str(weights)
+
+
 def test_missing_warm_start_weights_file_raises(tmp_path, monkeypatch):
     """A model_weights_file that does not exist fails before the session is handed back."""
     h = _stream_hyrax(tmp_path, monkeypatch)

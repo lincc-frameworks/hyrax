@@ -46,6 +46,20 @@ def pytest_configure(config):
             raise RuntimeError(msg) from e
 
 
+@pytest.fixture
+def multi_gpu_auto_model(monkeypatch):
+    """Make ``ignite.distributed.auto_model`` behave as it does on a multi-GPU machine.
+
+    With more than one visible CUDA device and no distributed process group, ignite wraps the
+    model in ``torch.nn.DataParallel``. ``DataParallel`` can be built without CUDA, so this lets
+    CPU-only test runs exercise that path.
+    """
+    import ignite.distributed
+    from torch.nn import DataParallel
+
+    monkeypatch.setattr(ignite.distributed, "auto_model", lambda model, **kwargs: DataParallel(model))
+
+
 @pytest.fixture(scope="function")
 def num_workers(request):
     """The number of DataLoader worker processes for loopback fixtures. Defaults to 0
