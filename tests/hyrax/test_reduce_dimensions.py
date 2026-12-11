@@ -159,13 +159,13 @@ def test_get_reduce_column():
 
     class DummyDataset:
         def get_label(self, idx):
-            return np.array([idx, idx + 1])
+            return np.array([idx])
 
     dataset = DummyDataset()
     values = ReduceDimensions._get_reduce_column(dataset, "label", [1, 3])
 
-    assert values.shape == (2, 2)
-    assert np.allclose(values, np.array([[1, 2], [3, 4]]))
+    assert values.shape == (2, 1)
+    assert np.allclose(values, np.array([[1], [3]]))
 
 
 class FakePCA:
