@@ -59,11 +59,11 @@ class TrainStream(Verb):
         from pathlib import Path
 
         import mlflow
-        from ignite.distributed import auto_model
         from ignite.distributed import device as idist_device
 
         from hyrax.config_utils import create_results_dir, log_runtime_config
         from hyrax.pytorch_ignite import (
+            _auto_model,
             create_process_func,
             dist_data_loader,
             setup_dataset,
@@ -93,17 +93,20 @@ class TrainStream(Verb):
             model = setup_model(config)
             data_loader = dist_data_loader(provider, config)
 
-            # Put the model in training mode, and place it on the correct device
-            model.train()
-            model = auto_model(model)
-
             # If a warm-start weights file is specified, load it before wrapping the model with
-            # idist.auto_model (the distributed wrapper) to avoid parameter key name mismatches.
+            # _auto_model (the distributed wrapper) to avoid parameter key name mismatches.
             if config["train_stream"]["model_weights_file"]:
                 from hyrax.models.model_utils import load_model_weights
 
                 load_model_weights(config, model, "train_stream")
                 logger.info(f"Loaded warm-start weights: {config['train_stream']['model_weights_file']}")
+
+            # Put the model in training mode, and place it on the correct device. Use _auto_model,
+            # not ignite's auto_model: with several GPUs visible, ignite wraps the model in
+            # DataParallel, which hides train_batch, save and load. This runs as one process on one
+            # GPU, like train with general.distributed = false.
+            model.train()
+            model = _auto_model(model)
 
             init_tensorboard_logger(log_dir=results_dir)
             log_runtime_config(config, results_dir)
