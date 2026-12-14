@@ -130,7 +130,7 @@ class ReduceDimensions(Verb):
         if getter is None:
             raise RuntimeError(f"Dataset does not have a getter for field '{field}'.")
 
-        values = [getter(idx) for idx in indices]
+        values = getter(indices)
         return np.asarray(values).reshape((len(indices), -1))
 
     def _run(
