@@ -292,7 +292,8 @@ class TrainStreamSession:
             result = self._process_func(None, batch)
 
         self._batch_count += 1
-        self._log_metrics(result)
+        if self._batch_count % 10 == 0:
+            self._log_metrics(result)
 
         save_every = self._config["train_stream"]["save_weights_every"]
         if save_every and self._batch_count % save_every == 0:
