@@ -5,6 +5,8 @@ from hyrax import Hyrax
 from hyrax.context import run_context
 from hyrax.vector_dbs.qdrantdb_impl import QdrantDB
 
+pytestmark = pytest.mark.skip(reason="QdrantDB implementation deprecated in favor of Lance")
+
 
 @pytest.fixture()
 def random_vector_generator(batch_size=1, vector_size=3):

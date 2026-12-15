@@ -48,6 +48,11 @@ class DatabaseConnection(Verb):
         from hyrax.context import update_context
         from hyrax.vector_dbs.vector_db_factory import vector_db_factory
 
+        logger.warning(
+            "The `database_connection` verb will be deprecated in a future release."
+            "Going forward, please use the `query_index` verb to query the vector database."
+        )
+
         config = self.config
 
         # Attempt to find the directory containing the vector database. Check for
