@@ -368,8 +368,14 @@ def test_mlflow_run_name_defaults_to_the_results_dir(tmp_path, monkeypatch):
         session.close()
 
 
+def _process_n(session, n):
+    """Feed ``n`` trainable (two-sample) batches through the session."""
+    for _ in range(n):
+        session.process({"object_id": ["a", "b"]})
+
+
 def test_metrics_reach_mlflow_only_while_a_run_is_active(tmp_path, monkeypatch):
-    """Per-batch metrics are logged under a training/ tag, but only with a run open."""
+    """Metrics are logged under a training/ tag every 10th batch, but only with a run open."""
     import mlflow
 
     logged = []
@@ -377,16 +383,25 @@ def test_metrics_reach_mlflow_only_while_a_run_is_active(tmp_path, monkeypatch):
     monkeypatch.setattr(mlflow, "active_run", lambda: None)
 
     session = _manual_session(tmp_path, lambda engine, batch: {"loss": 0.25})
-    session.process({"object_id": ["a", "b"]})
+
+    # Batch 10 hits the logging interval, but with no active run nothing may be logged.
+    _process_n(session, 10)
     assert logged == [], "metrics were logged with no active MLflow run"
 
+    # With a run open, batches 11-19 are between intervals: still nothing logged.
     monkeypatch.setattr(mlflow, "active_run", lambda: object())
-    session.process({"object_id": ["c", "d"]})
-    assert logged == [({"training/loss": 0.25}, 2)]
+    _process_n(session, 9)
+    assert logged == [], "metrics were logged off the 10-batch cadence"
+
+    # Batch 20 is the next interval, and batch 30 the one after it.
+    _process_n(session, 1)
+    assert logged == [({"training/loss": 0.25}, 20)]
+    _process_n(session, 10)
+    assert logged == [({"training/loss": 0.25}, 20), ({"training/loss": 0.25}, 30)]
 
 
-def test_metrics_are_logged_to_tensorboard_with_the_batch_as_step(tmp_path):
-    """Every metric in the result is logged per batch, stepped by processed-batch count."""
+def test_metrics_are_logged_to_tensorboard_every_ten_batches_with_the_batch_as_step(tmp_path):
+    """Every metric is logged on each 10th trained batch, stepped by processed-batch count."""
     session = _manual_session(
         tmp_path,
         lambda engine, batch: {"loss": 0.5, "kl_divergence": 0.25},
@@ -395,15 +410,23 @@ def test_metrics_are_logged_to_tensorboard_with_the_batch_as_step(tmp_path):
     spy = _SpyTensorboard()
     session._tb_logger = spy
 
-    session.process({"object_id": ["a", "b"]})
-    session.process({"object_id": ["c"]})  # skipped: must not consume a step
-    session.process({"object_id": ["d", "e"]})
+    _process_n(session, 9)
+    assert spy.scalars == [], "metrics were logged before the first 10-batch interval"
+
+    # Skipped batches must not consume a step, so this does not push the count to 10.
+    session.process({"object_id": ["c"]})
+    assert spy.scalars == []
+
+    _process_n(session, 1)  # trained batch 10 -> first interval
+    _process_n(session, 9)  # trained batches 11-19 -> nothing new
+    session.process({"object_id": ["c"]})  # skipped
+    _process_n(session, 1)  # trained batch 20 -> second interval
 
     assert spy.scalars == [
-        ("training/training/loss", 0.5, 1),
-        ("training/training/kl_divergence", 0.25, 1),
-        ("training/training/loss", 0.5, 2),
-        ("training/training/kl_divergence", 0.25, 2),
+        ("training/training/loss", 0.5, 10),
+        ("training/training/kl_divergence", 0.25, 10),
+        ("training/training/loss", 0.5, 20),
+        ("training/training/kl_divergence", 0.25, 20),
     ]
 
 
