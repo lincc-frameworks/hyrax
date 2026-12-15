@@ -1,5 +1,16 @@
+"""DEPRECATED: Benchmarks for the ChromaDB and Qdrant vector database implementations.
+
+These are superseded by ``lance_vector_db_benchmarks.py``. They are kept for reference
+only and are skipped during ASV discovery via ``@skip_benchmark``.
+
+This benchmark suite should be removed entirely when we fully deprecate ChromaDB
+and Qdrant.
+"""
+
 import tempfile
 from pathlib import Path
+
+from asv_runner.benchmarks.mark import skip_benchmark
 
 from hyrax import Hyrax
 
@@ -65,11 +76,13 @@ class VectorDBInsertBenchmarks:
         """Clean up the temporary directory used to store inference results."""
         self.tmp_dir.cleanup()
 
+    @skip_benchmark
     def time_load_vector_db(self, vector_length, vector_db_implementation):
         """Timing benchmark for loading a vector database."""
         with tempfile.TemporaryDirectory() as tmp_dir:
             self.h.save_to_database(output_dir=Path(tmp_dir))
 
+    @skip_benchmark
     def peakmem_load_vector_db(self, vector_length, vector_db_implementation):
         """Memory benchmark for loading a vector database."""
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -152,10 +165,12 @@ class VectorDBSearchBenchmarks:
         self.tmp_input_dir.cleanup()
         self.tmp_output_dir.cleanup()
 
+    @skip_benchmark
     def time_search_by_vector_many_shards(self, shard_size_limit, vector_db_implementation):
         """Benchmark timing to perform a search by ID on a dataset with many shards."""
         self.db.search_by_vector(self.data_sample, k=1)
 
+    @skip_benchmark
     def peakmem_search_by_vector_many_shards(self, shard_size_limit, vector_db_implementation):
         """Benchmark memory to perform a search by ID on a dataset with many shards."""
         self.db.search_by_vector(self.data_sample, k=1)
