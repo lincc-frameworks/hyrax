@@ -256,6 +256,106 @@
         "version": "4a854e1e0e3e229014dfb93897461a6ec7d17065e5d28b41c632d45283179a8a",
         "warmup_time": -1
     },
+    "lance_vector_db_benchmarks.LanceVDBCreateBenchmarks.peakmem_load_vector_db": {
+        "code": "class LanceVDBCreateBenchmarks:\n    def peakmem_load_vector_db(self, vector_length, vector_db_implementation):\n        \"\"\"Memory benchmark for loading a vector database.\"\"\"\n        self.h.create_index()\n\n    def setup(self, vector_length, vector_db_implementation):\n        \"\"\"Set up for vector database benchmarks. Create a temporary directory,\n        configure Hyrax with a loopback model, and generate a random dataset, run\n        inference to create the result files for insertion into the vector database.\"\"\"\n        self.tmp_dir = tempfile.TemporaryDirectory()\n        self.input_dir = Path(self.tmp_dir.name)\n    \n        self.h = Hyrax()\n        self.h.config[\"general\"][\"results_dir\"] = str(self.input_dir)\n        self.h.config[\"data_request\"] = {\n            \"train\": {\n                \"data\": {\n                    \"dataset_class\": \"HyraxRandomDataset\",\n                    \"data_location\": \"./data\",\n                    \"fields\": [\"image\", \"label\", \"object_id\"],\n                    \"primary_id_field\": \"object_id\",\n                },\n            },\n            \"infer\": {\n                \"data\": {\n                    \"dataset_class\": \"HyraxRandomDataset\",\n                    \"data_location\": \"./data\",\n                    \"fields\": [\"image\", \"label\", \"object_id\"],\n                    \"primary_id_field\": \"object_id\",\n                },\n            },\n        }\n        self.h.config[\"model\"][\"name\"] = \"HyraxLoopback\"\n    \n        # Default inference batch size is 512, so this should result in 4 batch files\n        self.h.config[\"data_set\"][\"HyraxRandomDataset\"][\"size\"] = 2048\n        self.h.config[\"data_set\"][\"HyraxRandomDataset\"][\"seed\"] = 0\n        self.h.config[\"data_set\"][\"HyraxRandomDataset\"][\"shape\"] = [vector_length]\n    \n        weights_file = self.input_dir / \"fakeweights\"\n        with open(weights_file, \"a\"):\n            pass\n        self.h.config[\"infer\"][\"model_weights_file\"] = str(weights_file)\n    \n        self.h.config[\"vector_db\"][\"name\"] = vector_db_implementation\n    \n        self.h.infer()",
+        "name": "lance_vector_db_benchmarks.LanceVDBCreateBenchmarks.peakmem_load_vector_db",
+        "param_names": [
+            "vector_length",
+            "vector_db_implementation"
+        ],
+        "params": [
+            [
+                "64",
+                "256",
+                "2048",
+                "16384"
+            ],
+            [
+                "'lance'"
+            ]
+        ],
+        "timeout": 120,
+        "type": "peakmemory",
+        "unit": "bytes",
+        "version": "b42626184791594f6fd55895c2eb6abf317801fe63cf1e09de472d0fdede83ba"
+    },
+    "lance_vector_db_benchmarks.LanceVDBCreateBenchmarks.time_load_vector_db": {
+        "code": "class LanceVDBCreateBenchmarks:\n    def time_load_vector_db(self, vector_length, vector_db_implementation):\n        \"\"\"Timing benchmark for loading a vector database.\"\"\"\n        self.h.create_index()\n\n    def setup(self, vector_length, vector_db_implementation):\n        \"\"\"Set up for vector database benchmarks. Create a temporary directory,\n        configure Hyrax with a loopback model, and generate a random dataset, run\n        inference to create the result files for insertion into the vector database.\"\"\"\n        self.tmp_dir = tempfile.TemporaryDirectory()\n        self.input_dir = Path(self.tmp_dir.name)\n    \n        self.h = Hyrax()\n        self.h.config[\"general\"][\"results_dir\"] = str(self.input_dir)\n        self.h.config[\"data_request\"] = {\n            \"train\": {\n                \"data\": {\n                    \"dataset_class\": \"HyraxRandomDataset\",\n                    \"data_location\": \"./data\",\n                    \"fields\": [\"image\", \"label\", \"object_id\"],\n                    \"primary_id_field\": \"object_id\",\n                },\n            },\n            \"infer\": {\n                \"data\": {\n                    \"dataset_class\": \"HyraxRandomDataset\",\n                    \"data_location\": \"./data\",\n                    \"fields\": [\"image\", \"label\", \"object_id\"],\n                    \"primary_id_field\": \"object_id\",\n                },\n            },\n        }\n        self.h.config[\"model\"][\"name\"] = \"HyraxLoopback\"\n    \n        # Default inference batch size is 512, so this should result in 4 batch files\n        self.h.config[\"data_set\"][\"HyraxRandomDataset\"][\"size\"] = 2048\n        self.h.config[\"data_set\"][\"HyraxRandomDataset\"][\"seed\"] = 0\n        self.h.config[\"data_set\"][\"HyraxRandomDataset\"][\"shape\"] = [vector_length]\n    \n        weights_file = self.input_dir / \"fakeweights\"\n        with open(weights_file, \"a\"):\n            pass\n        self.h.config[\"infer\"][\"model_weights_file\"] = str(weights_file)\n    \n        self.h.config[\"vector_db\"][\"name\"] = vector_db_implementation\n    \n        self.h.infer()",
+        "min_run_count": 2,
+        "name": "lance_vector_db_benchmarks.LanceVDBCreateBenchmarks.time_load_vector_db",
+        "number": 0,
+        "param_names": [
+            "vector_length",
+            "vector_db_implementation"
+        ],
+        "params": [
+            [
+                "64",
+                "256",
+                "2048",
+                "16384"
+            ],
+            [
+                "'lance'"
+            ]
+        ],
+        "repeat": 0,
+        "rounds": 2,
+        "sample_time": 0.01,
+        "timeout": 120,
+        "type": "time",
+        "unit": "seconds",
+        "version": "167798bca2663bc9d602e2b4d65b0b7789226758bbc03420a1685e4f1548f64d",
+        "warmup_time": -1
+    },
+    "lance_vector_db_benchmarks.LanceVDBSearchBenchmarks.peakmem_search_by_vector": {
+        "code": "class LanceVDBSearchBenchmarks:\n    def peakmem_search_by_vector(self, shard_size_limit, vector_db_implementation):\n        \"\"\"Benchmark memory to perform a search by vector on a lance dataaset with vector index.\"\"\"\n        self.index.search_by_vector(self.data_sample, k=1)\n\n    def setup(self, shard_size_limit, vector_db_implementation):\n        \"\"\"Set up for vector database benchmarks. Create a temporary directory,\n        configure Hyrax with a loopback model, and generate a random dataset, run\n        inference to create the result files for insertion into the vector database.\"\"\"\n        self.tmp_input_dir = tempfile.TemporaryDirectory()\n        self.tmp_output_dir = tempfile.TemporaryDirectory()\n        self.input_dir = Path(self.tmp_input_dir.name)\n        self.output_dir = Path(self.tmp_output_dir.name)\n    \n        self.vector_length = 1024\n    \n        self.h = Hyrax()\n        self.h.config[\"general\"][\"results_dir\"] = str(self.input_dir)\n        self.h.config[\"data_request\"] = {\n            \"train\": {\n                \"data\": {\n                    \"dataset_class\": \"HyraxRandomDataset\",\n                    \"data_location\": \"./data\",\n                    \"fields\": [\"image\", \"label\", \"object_id\"],\n                    \"primary_id_field\": \"object_id\",\n                },\n            },\n            \"infer\": {\n                \"data\": {\n                    \"dataset_class\": \"HyraxRandomDataset\",\n                    \"data_location\": \"./data\",\n                    \"fields\": [\"image\", \"label\", \"object_id\"],\n                    \"primary_id_field\": \"object_id\",\n                },\n            },\n        }\n        self.h.config[\"data_loader\"][\"batch_size\"] = 4096\n        self.h.config[\"model\"][\"name\"] = \"HyraxLoopback\"\n    \n        # Default inference batch size is 512, so this should result in 4 batch files\n        self.h.config[\"data_set\"][\"HyraxRandomDataset\"][\"size\"] = 4096\n        self.h.config[\"data_set\"][\"HyraxRandomDataset\"][\"seed\"] = 0\n        self.h.config[\"data_set\"][\"HyraxRandomDataset\"][\"shape\"] = [1024]\n    \n        # Create a fake weights file and then run inference on the random dataset\n        weights_file = self.input_dir / \"fakeweights\"\n        with open(weights_file, \"a\"):\n            pass\n        self.h.config[\"infer\"][\"model_weights_file\"] = str(weights_file)\n    \n        self.h.infer()\n    \n        # Get the list of dataset ids\n        self.ds = self.h.prepare()\n        self.data_sample = self.ds[\"infer\"][0][\"data\"][\"image\"]\n    \n        self.h.config[\"vector_db\"][\"name\"] = vector_db_implementation\n    \n        # Create and connect to the vector index\n        self.h.create_index()\n        self.index = self.h.query_index()",
+        "name": "lance_vector_db_benchmarks.LanceVDBSearchBenchmarks.peakmem_search_by_vector",
+        "param_names": [
+            "shard_size_limit",
+            "vector_db_implementation"
+        ],
+        "params": [
+            [
+                "64",
+                "128"
+            ],
+            [
+                "'lance'"
+            ]
+        ],
+        "timeout": 120,
+        "type": "peakmemory",
+        "unit": "bytes",
+        "version": "efbb31f8ccfd2517ffb30d95461b6c53c68b1cb0b1cbe64caa20aedfd949d318"
+    },
+    "lance_vector_db_benchmarks.LanceVDBSearchBenchmarks.time_search_by_vector": {
+        "code": "class LanceVDBSearchBenchmarks:\n    def time_search_by_vector(self, shard_size_limit, vector_db_implementation):\n        \"\"\"Benchmark timing to perform a search by vector on a lance dataaset with vector index.\"\"\"\n        self.index.search_by_vector(self.data_sample, k=1)\n\n    def setup(self, shard_size_limit, vector_db_implementation):\n        \"\"\"Set up for vector database benchmarks. Create a temporary directory,\n        configure Hyrax with a loopback model, and generate a random dataset, run\n        inference to create the result files for insertion into the vector database.\"\"\"\n        self.tmp_input_dir = tempfile.TemporaryDirectory()\n        self.tmp_output_dir = tempfile.TemporaryDirectory()\n        self.input_dir = Path(self.tmp_input_dir.name)\n        self.output_dir = Path(self.tmp_output_dir.name)\n    \n        self.vector_length = 1024\n    \n        self.h = Hyrax()\n        self.h.config[\"general\"][\"results_dir\"] = str(self.input_dir)\n        self.h.config[\"data_request\"] = {\n            \"train\": {\n                \"data\": {\n                    \"dataset_class\": \"HyraxRandomDataset\",\n                    \"data_location\": \"./data\",\n                    \"fields\": [\"image\", \"label\", \"object_id\"],\n                    \"primary_id_field\": \"object_id\",\n                },\n            },\n            \"infer\": {\n                \"data\": {\n                    \"dataset_class\": \"HyraxRandomDataset\",\n                    \"data_location\": \"./data\",\n                    \"fields\": [\"image\", \"label\", \"object_id\"],\n                    \"primary_id_field\": \"object_id\",\n                },\n            },\n        }\n        self.h.config[\"data_loader\"][\"batch_size\"] = 4096\n        self.h.config[\"model\"][\"name\"] = \"HyraxLoopback\"\n    \n        # Default inference batch size is 512, so this should result in 4 batch files\n        self.h.config[\"data_set\"][\"HyraxRandomDataset\"][\"size\"] = 4096\n        self.h.config[\"data_set\"][\"HyraxRandomDataset\"][\"seed\"] = 0\n        self.h.config[\"data_set\"][\"HyraxRandomDataset\"][\"shape\"] = [1024]\n    \n        # Create a fake weights file and then run inference on the random dataset\n        weights_file = self.input_dir / \"fakeweights\"\n        with open(weights_file, \"a\"):\n            pass\n        self.h.config[\"infer\"][\"model_weights_file\"] = str(weights_file)\n    \n        self.h.infer()\n    \n        # Get the list of dataset ids\n        self.ds = self.h.prepare()\n        self.data_sample = self.ds[\"infer\"][0][\"data\"][\"image\"]\n    \n        self.h.config[\"vector_db\"][\"name\"] = vector_db_implementation\n    \n        # Create and connect to the vector index\n        self.h.create_index()\n        self.index = self.h.query_index()",
+        "min_run_count": 2,
+        "name": "lance_vector_db_benchmarks.LanceVDBSearchBenchmarks.time_search_by_vector",
+        "number": 0,
+        "param_names": [
+            "shard_size_limit",
+            "vector_db_implementation"
+        ],
+        "params": [
+            [
+                "64",
+                "128"
+            ],
+            [
+                "'lance'"
+            ]
+        ],
+        "repeat": 0,
+        "rounds": 2,
+        "sample_time": 0.01,
+        "timeout": 120,
+        "type": "time",
+        "unit": "seconds",
+        "version": "0a79f2b5a27f36cf931d1159f4bab83b38b72769036cc949118bb7e776f3fd90",
+        "warmup_time": -1
+    },
     "track_pipeline_benchmarks.PipelineBenchmarkTracker.track_infer_slowdown": {
         "code": "class PipelineBenchmarkTracker:\n    def track_infer_slowdown(self, payload):\n        \"\"\"\n        Track and return the infer performance slowdown factor between Hyrax and PyTorch.\n        \"\"\"\n        return payload.get(\"infer_slowdown\")\n\n    def setup_cache(self):\n        \"\"\"\n        Setup for loading self-hosted benchmark results. Opens the json file and save it as payload.\n        \"\"\"\n        # TODO: \"gondor_results\" is the directory to store results from self-hosted runner on gondor\n        base_dir = Path(__file__).resolve().parent / \"gondor_results\"\n        # TODO: currently hard coded to tesy file loading only\n        self.json_path = base_dir / \"2026-07-24T22:08:39.409085+00:00.json\"\n    \n        if not self.json_path.exists():\n            print(f\"Benchmark results not found: {self.json_path}\")\n            return {}\n    \n        with self.json_path.open(\"r\", encoding=\"utf-8\") as handle:\n            return json.load(handle)",
         "name": "track_pipeline_benchmarks.PipelineBenchmarkTracker.track_infer_slowdown",
