@@ -10,6 +10,7 @@ These tests cover:
      ordinary return value when trace is not supplied.
 """
 
+import pytest
 
 # ---------------------------------------------------------------------------
 # Minimal config helper
@@ -85,6 +86,7 @@ def test_trace_context_modifies_config():
         assert modified_config["train"]["epochs"] == 1
         assert modified_config["data_loader"]["batch_size"] == trace_batch_size
         assert modified_config["data_set"]["use_cache"] is False
+        assert modified_config["data_loader"]["num_workers"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -139,6 +141,19 @@ def test_trace_result_populates_resolve_data_stage(loopback_hyrax):
     # Each call should be printable
     first_call = stage[0]
     assert str(first_call)
+
+
+@pytest.mark.parametrize("num_workers", [2], indirect=True)
+def test_trace_records_data_stages_when_config_asks_for_workers(loopback_hyrax):
+    """
+    A trace loads data in-process even when the config asks for DataLoader workers: calls made
+    in a worker would be recorded in that worker's copy of the trace, and never reach this one.
+    """
+    h, _ = loopback_hyrax
+    trace_result = h.infer(trace=3)
+
+    assert len(trace_result["resolve_data"]) == 3
+    assert len(trace_result["dataset_getter"]) > 0
 
 
 def test_trace_result_populates_collate_stage(loopback_hyrax):

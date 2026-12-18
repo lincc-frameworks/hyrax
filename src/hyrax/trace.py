@@ -128,6 +128,11 @@ class TraceContext:
             #       This only works because tracing implies an incredibly short run of data.
             self.config["data_set"]["use_cache"] = False
 
+            # Load data in this process. Calls made in a DataLoader worker are recorded in that
+            # worker's own copy of the trace and never reach this one, and the getters this
+            # trace instruments cannot be pickled to start a forkserver or spawn worker.
+            self.config["data_loader"]["num_workers"] = 0
+
         return self.config
 
     def __exit__(self, exc_type, exc_value, traceback):

@@ -189,6 +189,24 @@ class KafkaStreamDataset(HyraxDataset, torch.utils.data.IterableDataset):
 
         super().__init__(config, metadata_table=None)
 
+    def __getstate__(self) -> dict:
+        """Pickle the configuration but not the stop flag or the Kafka consumer.
+
+        An unpickled copy creates its own consumer on first iteration. Note that
+        ``consumer_config`` is pickled too, so the pickle contains any credentials loaded
+        from ``credentials_file``: do not write it anywhere others can read.
+        """
+        state = super().__getstate__()
+        state.pop("_stop", None)
+        state.pop("_consumer", None)
+        return state
+
+    def __setstate__(self, state: dict) -> None:
+        """Restore the configuration with a fresh stop flag and no consumer."""
+        super().__setstate__(state)
+        self._stop = threading.Event()
+        self._consumer = None
+
     def stop(self):
         """Signal :meth:`__iter__` to flush any pending batch and stop iterating.
 

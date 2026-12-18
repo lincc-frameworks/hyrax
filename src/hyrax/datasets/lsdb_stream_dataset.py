@@ -86,9 +86,10 @@ zero while the fetch time does not.
 """
 
 import logging
+import pickle
 import threading
-from types import MethodType
 
+import cloudpickle
 import numpy as np
 from torch.utils.data import IterableDataset
 
@@ -99,8 +100,9 @@ logger = logging.getLogger(__name__)
 LSDB_URI_PREFIX = "lsdb://"
 
 # Catalogs registered by register_catalog(), keyed by the name used in an "lsdb://<name>"
-# data_location. This is process-local and is not inherited by DataLoader worker processes,
-# which is only safe because dist_data_loader forces num_workers = 0 for iterable datasets.
+# data_location. This is process-local: it is only read when a dataset is constructed, and
+# a pickled dataset carries its own catalog (see __getstate__), so a process that unpickles
+# one does not need the catalog registered.
 _CATALOG_REGISTRY: dict[str, object] = {}
 
 
@@ -172,19 +174,7 @@ class LSDBStreamDataset(HyraxDataset, IterableDataset):
 
         self._catalog = self._lookup_catalog(self.data_location[len(LSDB_URI_PREFIX) :])
 
-        # Set from another thread (or session teardown) to end iteration; see stop().
-        self._stop = threading.Event()
-
-        # Single shared iterator, created lazily, so successive passes of __iter__ resume
-        # the same traversal. Rows fetched but not yet delivered wait in _buffered.
-        self._iterator = None
-        self._exhausted = False
-        self._buffered: list[dict] = []
-
-        # A dask Client this dataset created (and therefore owns) via
-        # A client attached via get_client() is owned by the caller and is never
-        # stored here; see _resolve_dask_client() and close().
-        self._owned_client = None
+        self._reset_stream_state()
 
         super().__init__(config, metadata_table=None)
 
@@ -199,6 +189,46 @@ class LSDBStreamDataset(HyraxDataset, IterableDataset):
             self._register_nested_getters(nested_column, nested_subcols)
             self._register_nested_collators(nested_column, nested_subcols)
 
+    def _reset_stream_state(self) -> None:
+        """Set up the per-process stream state: a fresh stop flag, no iterator, no client."""
+        # Set from another thread (or session teardown) to end iteration; see stop().
+        self._stop = threading.Event()
+
+        # Single shared iterator, created lazily, so successive passes of __iter__ resume
+        # the same traversal. Rows fetched but not yet delivered wait in _buffered.
+        self._iterator = None
+        self._exhausted = False
+        self._buffered: list[dict] = []
+
+        # A dask Client this dataset created from dask_client_address, and therefore owns.
+        # A client attached via get_client() is owned by the caller and is never stored
+        # here; see _resolve_dask_client() and close().
+        self._owned_client = None
+
+    def __getstate__(self) -> dict:
+        """Pickle the catalog but none of the live stream state.
+
+        The stop flag, the iterator, the buffered rows and any dask client belong to this
+        process, so an unpickled copy starts its own stream from the beginning. Buffered
+        rows are dropped along with the iterator: keeping them would emit those rows twice,
+        once from the buffer and again from the copy's fresh traversal.
+
+        The catalog travels with the pickle because the ``lsdb://`` registry is per-process.
+        It is pickled with cloudpickle because ``catalog.query(...)`` leaves a lambda in it.
+        """
+        state = super().__getstate__()
+        for name in ("_stop", "_iterator", "_exhausted", "_buffered", "_owned_client"):
+            state.pop(name, None)
+        state["_catalog"] = cloudpickle.dumps(state["_catalog"])
+        return state
+
+    def __setstate__(self, state: dict) -> None:
+        """Restore the catalog and start with fresh stream state."""
+        state = dict(state)
+        state["_catalog"] = pickle.loads(state["_catalog"])  # noqa: S301 - written by __getstate__
+        super().__setstate__(state)
+        self._reset_stream_state()
+
     def _register_getters(self, columns) -> None:
         def _make_getter(field_name: str):
             def getter(self, sample, _field_name=field_name):
@@ -207,9 +237,7 @@ class LSDBStreamDataset(HyraxDataset, IterableDataset):
             return getter
 
         for field_name in columns:
-            method_name = f"get_{field_name}"
-            if not hasattr(self, method_name):
-                setattr(self, method_name, MethodType(_make_getter(field_name), self))
+            self._attach_method(f"get_{field_name}", _make_getter(field_name))
 
     def _register_nested_getters(self, nested_column, nested_subcolumns) -> None:
         def _make_getter(nested_column: str, subnested_column: str):
@@ -219,9 +247,9 @@ class LSDBStreamDataset(HyraxDataset, IterableDataset):
             return getter
 
         for subnested_column in nested_subcolumns:
-            method_name = f"get_{nested_column}_{subnested_column}"
-            if not hasattr(self, method_name):
-                setattr(self, method_name, MethodType(_make_getter(nested_column, subnested_column), self))
+            self._attach_method(
+                f"get_{nested_column}_{subnested_column}", _make_getter(nested_column, subnested_column)
+            )
 
     def _register_nested_collators(self, nested_column, nested_subcolumns) -> None:
         def _make_collator(nested_column: str, subnested_column: str):
@@ -251,9 +279,9 @@ class LSDBStreamDataset(HyraxDataset, IterableDataset):
             return collator
 
         for subnested_column in nested_subcolumns:
-            method_name = f"collate_{nested_column}_{subnested_column}"
-            if not hasattr(self, method_name):
-                setattr(self, method_name, MethodType(_make_collator(nested_column, subnested_column), self))
+            self._attach_method(
+                f"collate_{nested_column}_{subnested_column}", _make_collator(nested_column, subnested_column)
+            )
 
     #
     # In-memory catalog registry

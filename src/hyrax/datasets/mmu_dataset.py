@@ -1,7 +1,6 @@
 import itertools
 import re
 from pathlib import Path
-from types import MethodType
 from typing import Any
 
 from hyrax.datasets.dataset_registry import HyraxDataset
@@ -164,9 +163,7 @@ class MultimodalUniverseDataset(HyraxDataset):
             return getter
 
         for method_suffix, source_name in self._column_name_map.items():
-            method_name = f"get_{method_suffix}"
-            if not hasattr(self, method_name):
-                setattr(self, method_name, MethodType(_make_getter(source_name), self))
+            self._attach_method(f"get_{method_suffix}", _make_getter(source_name))
 
     def __len__(self) -> int:
         return len(self.dataset)

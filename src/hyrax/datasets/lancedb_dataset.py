@@ -1,6 +1,5 @@
 from collections import OrderedDict
 from pathlib import Path
-from types import MethodType
 
 from hyrax.datasets.dataset_registry import HyraxDataset
 
@@ -15,7 +14,7 @@ class LanceDBDataset(HyraxDataset):
             raise ValueError("A `data_location` must be provided.")
 
         try:
-            import lancedb
+            import lancedb  # noqa: F401
         except ImportError as err:
             raise ImportError(
                 "LanceDBDataset requires the `lancedb` package. Install it with `pip install lancedb`."
@@ -27,14 +26,37 @@ class LanceDBDataset(HyraxDataset):
         self.connect_kwargs = settings["connect_kwargs"]
         self.open_table_kwargs = settings["open_table_kwargs"]
 
+        self._connect()
+
+        self._register_getters()
+        super().__init__(config)
+
+    def _connect(self) -> None:
+        """Open the database, the table and its Lance dataset, and empty the row cache."""
+        import lancedb
+
         self.db = lancedb.connect(self.data_location, **self.connect_kwargs)
         self.table_name = self._resolve_table_name(self.table_name)
         self.table = self.db.open_table(self.table_name, **self.open_table_kwargs)
         self.lance_dataset = self.table.to_lance()
         self._row_cache: OrderedDict = OrderedDict()
 
-        self._register_getters()
-        super().__init__(config)
+    def __getstate__(self) -> dict:
+        """Pickle the location and settings, but not the open database connection.
+
+        An unpickled copy reconnects in ``__setstate__``. ``connect_kwargs`` is pickled too,
+        so the pickle contains any credentials it holds: do not write it anywhere others
+        can read.
+        """
+        state = super().__getstate__()
+        for name in ("db", "table", "lance_dataset", "_row_cache"):
+            state.pop(name, None)
+        return state
+
+    def __setstate__(self, state: dict) -> None:
+        """Restore the settings and reopen the table."""
+        super().__setstate__(state)
+        self._connect()
 
     def _all_available_fields(self) -> list[str]:
         return list(self.table.schema.names)
@@ -79,9 +101,7 @@ class LanceDBDataset(HyraxDataset):
             return getter
 
         for field_name in self._all_available_fields():
-            method_name = f"get_{field_name}"
-            if not hasattr(self, method_name):
-                setattr(self, method_name, MethodType(_make_getter(field_name), self))
+            self._attach_method(f"get_{field_name}", _make_getter(field_name))
 
     def __len__(self) -> int:
         return self.table.count_rows()

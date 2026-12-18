@@ -1,5 +1,4 @@
 from pathlib import Path
-from types import MethodType
 
 from hyrax.datasets.dataset_registry import HyraxDataset
 
@@ -48,9 +47,7 @@ class NestedPandasDataset(HyraxDataset):
             return getter
 
         for field_name in self._all_available_fields():
-            method_name = f"get_{field_name}"
-            if not hasattr(self, method_name):
-                setattr(self, method_name, MethodType(_make_getter(field_name), self))
+            self._attach_method(f"get_{field_name}", _make_getter(field_name))
 
     def __len__(self) -> int:
         return len(self.nested_frame)

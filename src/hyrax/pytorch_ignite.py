@@ -1,5 +1,6 @@
 import functools
 import logging
+import pickle
 import warnings
 import weakref
 from collections.abc import Callable
@@ -7,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Union
 
+import cloudpickle
 import ignite.distributed as idist
 import numpy as np
 
@@ -25,6 +27,7 @@ from torch.nn import Module
 from torch.nn.parallel import DataParallel, DistributedDataParallel
 from torch.utils.data import DataLoader, Dataset, IterableDataset, Sampler, Subset, WeightedRandomSampler
 
+from hyrax.context import get_context, update_context
 from hyrax.datasets.data_provider import DataProvider, generate_data_request_from_config
 from hyrax.models.model_registry import fetch_model_class
 from hyrax.tensorboardx_logger import get_tensorboard_logger
@@ -33,6 +36,17 @@ from hyrax.trace import get_trace
 logger = logging.getLogger(__name__)
 
 _LEGACY_SPLIT_KEYS = ("train_size", "validate_size", "test_size")
+
+# How DataLoader workers start when [data_loader] multiprocessing_context is not set, e.g. in a
+# config saved by an older version of Hyrax.
+DEFAULT_WORKER_START_METHOD = "forkserver"
+
+# Modules imported once by the forkserver process, so that each worker it starts already has
+# them. Hyrax itself is left out on purpose: it imports lance and lancedb, which are not
+# fork-safe, and the forkserver process forks every worker. Each worker imports Hyrax itself,
+# about 2.5 s; preloading "hyrax.pytorch_ignite" would cut that to milliseconds, at the cost of
+# forking every worker from a process with lance loaded.
+_FORKSERVER_PRELOAD = ["torch", "numpy", "pandas", "astropy.table", "ignite.distributed"]
 
 
 # We define a custom __getattr__ method on DistributedDataParallel so that
@@ -196,7 +210,7 @@ class HyraxBatchContainer:
     test verbs).
 
     This container allows us to pair a set of IDs with the output of prepare_inputs as the last step in the
-    dataloader (See wrapped_collate in dist_data_loader below). This object becomes our "batch" for the
+    dataloader (See _PrepareInputsCollate below). This object becomes our "batch" for the
     purpose of pytorch Ignite's main loop.
 
     Later on when our process function is called (see create_process_func and _inner_loop) we unwrap this
@@ -210,6 +224,36 @@ class HyraxBatchContainer:
 
     _hyrax_ids: Any
     _hyrax_batch: Any
+
+
+class _PrepareInputsCollate:
+    """A DataLoader ``collate_fn`` that runs the model's ``prepare_inputs`` after collating.
+
+    Used when ``config["model"]["parallel_prepare_inputs"]`` is on, so that ``prepare_inputs``
+    runs in the DataLoader workers. Its output is a :class:`HyraxBatchContainer`, which keeps
+    the batch's object ids next to the prepared batch.
+
+    This is a class rather than a closure because workers started with ``forkserver`` or
+    ``spawn`` receive it pickled. ``prepare_inputs`` is pickled by value with cloudpickle: one
+    loaded from a saved ``prepare_inputs.py``, or defined in a notebook, cannot be imported by
+    a worker.
+    """
+
+    def __init__(self, collate: Callable, prepare_inputs: Callable):
+        self.collate = collate
+        self.prepare_inputs = prepare_inputs
+
+    def __call__(self, *args, **kwargs) -> HyraxBatchContainer:
+        collated_batch = self.collate(*args, **kwargs)
+        batch = self.prepare_inputs(collated_batch)
+        return HyraxBatchContainer(_hyrax_ids=collated_batch["object_id"], _hyrax_batch=batch)
+
+    def __getstate__(self) -> dict:
+        return {"collate": self.collate, "prepare_inputs": cloudpickle.dumps(self.prepare_inputs)}
+
+    def __setstate__(self, state: dict) -> None:
+        self.collate = state["collate"]
+        self.prepare_inputs = pickle.loads(state["prepare_inputs"])  # noqa: S301 - from __getstate__
 
 
 def dist_data_loader(
@@ -265,13 +309,9 @@ def dist_data_loader(
     # calling prepare_inputs in _inner_loop when this config is set.
     wrap_collate = config["model"]["parallel_prepare_inputs"] and model is not None
     if wrap_collate:
-        prepare_inputs = extract_model_method(model, "prepare_inputs")
-
-        def wrapped_collate(*args, **kwargs):
-            collated_batch = dataset.collate(*args, **kwargs)
-            batch = prepare_inputs(collated_batch)
-            ids = collated_batch["object_id"]
-            return HyraxBatchContainer(_hyrax_ids=ids, _hyrax_batch=batch)
+        wrapped_collate = _PrepareInputsCollate(
+            dataset.collate, extract_model_method(model, "prepare_inputs")
+        )
 
     # Iterable (streaming) datasets have no length and cannot be indexed, so the
     # map-style machinery below (len/Subset/samplers) does not apply. Such a dataset
@@ -281,6 +321,8 @@ def dist_data_loader(
     if isinstance(dataset, IterableDataset):
         stream_kwargs = dict(config["data_loader"])
         stream_kwargs.pop("shuffle", None)
+        # Streams always run without workers, and DataLoader rejects a start method then.
+        stream_kwargs.pop("multiprocessing_context", None)
         stream_kwargs["batch_size"] = None
         stream_kwargs["collate_fn"] = wrapped_collate if wrap_collate else dataset.collate
         # TODO: Revisit this to determine if we can support num_workers > 0.
@@ -344,18 +386,17 @@ def dist_data_loader(
         else None
     )
 
-    # Enforce the fork start method for worker processes to avoid issues with CUDA in
-    # child processes. ``multiprocessing_context`` is only valid when multi-process
-    # loading is actually requested (num_workers > 0) - passing it otherwise raises
-    # a ValueError from the underlying DataLoader.
+    # [data_loader] multiprocessing_context names how worker processes start: "forkserver"
+    # (the default), "spawn" or "fork". It is turned into a context object here rather than
+    # passed through, because DataLoader raises a ValueError when it is given without workers.
+    start_method = data_loader_kwargs.pop("multiprocessing_context", None) or DEFAULT_WORKER_START_METHOD
     if data_loader_kwargs.get("num_workers", 0) > 0:
-        data_loader_kwargs["multiprocessing_context"] = mp.get_context("fork")
+        data_loader_kwargs["multiprocessing_context"] = _worker_context(start_method)
         # Each worker holds its own copy of the DataProvider's cache. Non-persistent workers
-        # are re-forked every epoch, which throws those caches away.
+        # are restarted every epoch, which throws those caches away.
         data_loader_kwargs["persistent_workers"] = persistent_workers
-        # Runs inside each worker right after fork. Disarms DataLoader iterators the
-        # worker inherited from the parent so it can never shut down the parent's workers.
-        data_loader_kwargs["worker_init_fn"] = _hyrax_worker_init
+        # Runs inside each worker before it loads any data. See _HyraxWorkerInit.
+        data_loader_kwargs["worker_init_fn"] = _HyraxWorkerInit(config, start_method)
 
     data_loader = idist.auto_dataloader(sub_dataset, sampler=sampler, **data_loader_kwargs)
     if data_loader_kwargs.get("num_workers", 0) > 0 and isinstance(data_loader, DataLoader):
@@ -370,7 +411,7 @@ def _inner_loop(func, prepare_inputs, device, config, engine, batch):
     # if needed. A batch of type HyraxBatchContainer indicates
     # config["model"]["parallelize_prepare_inputs"] is enabled
     # so prepare_inputs was already run by the collate function
-    # (see wrapped_collate in dist_data_loader)
+    # (see _PrepareInputsCollate)
     batch = batch._hyrax_batch if isinstance(batch, HyraxBatchContainer) else prepare_inputs(batch)
 
     # Convert the data to numpy and place it on the device explicitly.
@@ -1133,3 +1174,59 @@ def _hyrax_worker_init(worker_id):
     """
     for iterator in list(_live_worker_iterators):
         iterator._shutdown = True
+
+
+def _worker_context(start_method: str):
+    """Return the multiprocessing context that DataLoader workers start with.
+
+    For ``forkserver``, the heavy third-party modules in ``_FORKSERVER_PRELOAD`` are imported
+    once by the server process instead of by every worker. The preload only takes effect if
+    it is set before the server first starts.
+    """
+    context = mp.get_context(start_method)
+    if start_method == "forkserver":
+        context.set_forkserver_preload(_FORKSERVER_PRELOAD)
+    return context
+
+
+class _HyraxWorkerInit:
+    """The ``worker_init_fn`` of every multi-process DataLoader Hyrax creates.
+
+    Runs in each worker before it loads any data. A worker started with ``forkserver`` or
+    ``spawn`` is a fresh process, so this gives it what a forked worker would have inherited:
+    the Hyrax run context (model code such as ``prepare_inputs`` may read it through
+    ``get_context()``), and Hyrax's log handlers. Run-context entries that cannot be pickled
+    are left out, with a warning.
+
+    In every worker it then calls :func:`_hyrax_worker_init`, which only has work to do in a
+    forked one.
+    """
+
+    def __init__(self, config: dict, start_method: str):
+        self.config = config
+        self.pickled_context = None
+        if start_method != "fork":
+            self.pickled_context = cloudpickle.dumps(_picklable_entries(get_context()))
+
+    def __call__(self, worker_id: int) -> None:
+        if self.pickled_context is not None:
+            from hyrax.hyrax import configure_log_handlers
+
+            update_context(**pickle.loads(self.pickled_context))  # noqa: S301 - from __init__
+            configure_log_handlers(self.config)
+        _hyrax_worker_init(worker_id)
+
+
+def _picklable_entries(context: dict) -> dict:
+    """Return the entries of the run context that can be sent to a worker process."""
+    picklable = {}
+    for key, value in context.items():
+        try:
+            cloudpickle.dumps(value)
+        except Exception as err:
+            logger.warning(
+                f"Run context entry {key!r} cannot be pickled, so DataLoader workers will not see it: {err}"
+            )
+            continue
+        picklable[key] = value
+    return picklable

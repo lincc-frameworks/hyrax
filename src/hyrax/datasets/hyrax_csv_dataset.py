@@ -1,6 +1,5 @@
 import re
 from pathlib import Path
-from types import MethodType
 
 import pandas as pd
 
@@ -58,9 +57,7 @@ class HyraxCSVDataset(HyraxDataset):
             return getter
 
         for col in self.column_names:
-            method_name = f"get_{col}"
-            if not hasattr(self, method_name):
-                setattr(self, method_name, MethodType(_make_getter(col), self))
+            self._attach_method(f"get_{col}", _make_getter(col))
 
         super().__init__(config)
 

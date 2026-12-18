@@ -108,6 +108,19 @@ class DownloadedLSSTDataset(LSSTDataset):
         self._manifest_to_catalog_index_map = None
         self._build_catalog_to_manifest_index_map()
 
+    def __getstate__(self) -> dict:
+        """Pickle everything except the two locks, which belong to this process."""
+        state = super().__getstate__()
+        state.pop("_manifest_lock", None)
+        state.pop("_band_failure_lock", None)
+        return state
+
+    def __setstate__(self, state: dict) -> None:
+        """Restore the state with fresh locks."""
+        super().__setstate__(state)
+        self._manifest_lock = threading.Lock()
+        self._band_failure_lock = threading.Lock()
+
     def get_objectId(self, idx):  # noqa: N802
         """Get object ID for a given index based on naming strategy."""
         return str(self.catalog[idx][self.oid_column_name])
