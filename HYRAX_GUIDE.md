@@ -179,6 +179,17 @@ Hyrax discovers components through three registries:
 - Built-in: `HyraxCifarDataset`, `HSCDataset`, `LSSTDataset`, `DownloadedLSSTDataset`, `FitsImageDataset`, `HyraxRandomDataset`, `HyraxCSVDataset`
 - Utility/result classes: `ResultDataset`, `InferenceDataset`
 - **External plugins supported** — same import-path mechanism as models.
+- **Datasets must be picklable.** DataLoader workers start with `forkserver` by default
+  (`[data_loader] multiprocessing_context`), and each worker receives the DataProvider and
+  its datasets pickled. `HyraxDataset` handles the common cases itself, including classes
+  defined in a notebook cell. Two rules for dataset authors:
+  - Attach getters created at run time with `self._attach_method(name, func)`, not
+    `setattr(self, name, MethodType(...))` or a lambda attribute.
+  - Drop live resources (locks, connections, clients) in `__getstate__` and recreate them
+    in `__setstate__`, calling `super()` in both. See `LanceDBDataset` for an example.
+- **Scripts need a main guard.** `forkserver` and `spawn` workers import the main script,
+  so top-level code that runs Hyrax must sit under `if __name__ == "__main__":`.
+  Notebooks and the `hyrax` CLI are unaffected.
 
 ### VERB_REGISTRY (`src/hyrax/verbs/verb_registry.py`)
 - Decorator: `@hyrax_verb`; base class: `Verb`

@@ -576,6 +576,12 @@ num_workers = 0
 # The number of data points to load at once.
 batch_size = 512
 
+# How worker processes start when num_workers > 0: "forkserver", "spawn" or "fork".
+# With "forkserver" and "spawn", each worker receives a pickled copy of the datasets, so a
+# script that runs Hyrax must guard its top-level code with `if __name__ == "__main__":`.
+# "fork" shares the parent's memory instead, but is unsafe once CUDA has been initialized.
+multiprocessing_context = "forkserver"
+
 
 [infer]
 # The path to the model weights file to use for inference.

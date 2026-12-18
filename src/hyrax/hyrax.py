@@ -7,6 +7,63 @@ from typing import Union
 from hyrax.verbs.verb_registry import Verb
 
 
+def configure_log_handlers(config: dict) -> None:
+    """Add a handler to the global "hyrax" logger and set its level, from ``config["general"]``.
+
+    ``Hyrax()`` calls this when it is created. DataLoader workers started with ``forkserver``
+    or ``spawn`` call it too, because unlike forked workers they do not inherit the handler.
+
+    Parameters
+    ----------
+    config : dict
+        The runtime configuration. ``general.log_level`` and ``general.log_destination`` are used.
+    """
+    logger = logging.getLogger("hyrax")
+
+    general_config = config["general"]
+    # default to warning level
+    level = general_config["log_level"]
+    if not isinstance(level, str):
+        level = logging.WARNING
+    else:
+        # In python 3.11 and above you can do this:
+        #
+        # level_map = logging.getLevelNamesMapping()
+        #
+        # but for now we do this:
+        level_map = {
+            "critical": logging.CRITICAL,
+            "error": logging.ERROR,
+            "warning": logging.WARNING,
+            "warn": logging.WARNING,
+            "info": logging.INFO,
+            "debug": logging.DEBUG,
+        }
+        level = level_map.get(level.lower(), logging.WARNING)
+
+    logger.setLevel(level)
+
+    # Default to stderr for destination
+    log_destination = general_config["log_destination"]
+
+    if not isinstance(log_destination, str):
+        # Default to stderr in cases where configured log_destination has a non string object
+        handler = logging.StreamHandler(stream=sys.stderr)
+    else:
+        if log_destination.lower() == "stdout":
+            handler = logging.StreamHandler(stream=sys.stdout)
+        elif log_destination.lower() == "stderr":
+            handler = logging.StreamHandler(stream=sys.stderr)
+        else:
+            handler = logging.FileHandler(log_destination)
+
+    logger.addHandler(handler)
+
+    # Format our log messages
+    formatter = logging.Formatter("[%(asctime)s %(name)s:%(levelname)s] %(message)s")
+    handler.setFormatter(formatter)
+
+
 class Hyrax:
     """
     Overall class that represents an interface into hyrax. Currently this encapsulates a configuration and is
@@ -127,49 +184,7 @@ class Hyrax:
 
     def _initialize_log_handlers(self):
         """Private initialization helper, Adds handlers and level setting to the global self.logger object"""
-
-        general_config = self.config["general"]
-        # default to warning level
-        level = general_config["log_level"]
-        if not isinstance(level, str):
-            level = logging.WARNING
-        else:
-            # In python 3.11 and above you can do this:
-            #
-            # level_map = logging.getLevelNamesMapping()
-            #
-            # but for now we do this:
-            level_map = {
-                "critical": logging.CRITICAL,
-                "error": logging.ERROR,
-                "warning": logging.WARNING,
-                "warn": logging.WARNING,
-                "info": logging.INFO,
-                "debug": logging.DEBUG,
-            }
-            level = level_map.get(level.lower(), logging.WARNING)
-
-        self.logger.setLevel(level)
-
-        # Default to stderr for destination
-        log_destination = general_config["log_destination"]
-
-        if not isinstance(log_destination, str):
-            # Default to stderr in cases where configured log_destination has a non string object
-            handler = logging.StreamHandler(stream=sys.stderr)
-        else:
-            if log_destination.lower() == "stdout":
-                handler = logging.StreamHandler(stream=sys.stdout)
-            elif log_destination.lower() == "stderr":
-                handler = logging.StreamHandler(stream=sys.stderr)
-            else:
-                handler = logging.FileHandler(log_destination)
-
-        self.logger.addHandler(handler)
-
-        # Format our log messages
-        formatter = logging.Formatter("[%(asctime)s %(name)s:%(levelname)s] %(message)s")
-        handler.setFormatter(formatter)
+        configure_log_handlers(self.config)
 
     def raw_data_dimensions(self) -> tuple[list[int], list[int]]:
         """Gives the dimensions of underlying data that forms input to the training, and inference

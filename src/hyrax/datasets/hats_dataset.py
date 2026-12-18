@@ -1,5 +1,4 @@
 from pathlib import Path
-from types import MethodType
 
 from hyrax.datasets.dataset_registry import HyraxDataset
 
@@ -44,9 +43,7 @@ class HyraxHATSDataset(HyraxDataset):
             return getter
 
         for col in self.column_names:
-            method_name = f"get_{col}"
-            if not hasattr(self, method_name):
-                setattr(self, method_name, MethodType(_make_getter(col), self))
+            self._attach_method(f"get_{col}", _make_getter(col))
 
         super().__init__(config)
 

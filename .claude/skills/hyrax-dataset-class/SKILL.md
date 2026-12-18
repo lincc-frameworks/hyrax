@@ -102,6 +102,10 @@ Optimize for readability of the normal path over exhaustive error correction. Va
 
 Default to explicit getters. Use dynamic getter registration (the `_register_getters` pattern) only when the columns come from the data source at runtime and are not known at development time (e.g. CSV columns, database schemas, Parquet fields). For most scientist-written datasets where the fields are known up front, explicit `get_<field>` methods are clearer and easier to debug.
 
+When registering getters dynamically, attach each one with `self._attach_method(f"get_{field}", func)`, where `func` takes `self` as its first argument. Do not use `setattr` with `MethodType` or a lambda: DataLoader workers receive the dataset pickled, and only attached methods survive that.
+
+A dataset that holds a live resource (a lock, a database connection, a client) must drop it in `__getstate__` and recreate it in `__setstate__`, calling `super()` in both. `LanceDBDataset` is a short example.
+
 Keep optional dependency imports close to where they are needed when the dependency is dataset-specific.
 
 Preserve underlying library return types when they are already useful to Hyrax. Ensure types passed to hyrax are `float`, `int`, `str`, or NumPy arrays.

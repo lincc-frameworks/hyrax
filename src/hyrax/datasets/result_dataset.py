@@ -191,11 +191,7 @@ class ResultDataset(HyraxDataset):
         if not self.lance_dir.exists():
             raise RuntimeError(f"Lance database directory {self.lance_dir} does not exist")
 
-        self.db = lancedb.connect(str(self.lance_dir))
-        self.table = self.db.open_table(TABLE_NAME)
-
-        # Get the underlying lance dataset for efficient access
-        self.lance_dataset = self.table.to_lance()
+        self._connect()
 
         # Get schema metadata
         schema_metadata = self.table.schema.metadata
@@ -226,13 +222,31 @@ class ResultDataset(HyraxDataset):
             return getter
 
         for col in self.keys():
-            method_name = f"get_{col}"
-            if not hasattr(self, method_name):
-                setattr(self, method_name, _make_getter(col).__get__(self))
+            self._attach_method(f"get_{col}", _make_getter(col))
 
         self.table_len = self.table.count_rows()
 
         logger.debug(f"Opened Lance table with shape {self.tensor_shape} and dtype {self.tensor_dtype}")
+
+    def _connect(self) -> None:
+        """Open the Lance database, the results table, and its Lance dataset."""
+        self.db = lancedb.connect(str(self.lance_dir))
+        self.table = self.db.open_table(TABLE_NAME)
+
+        # The underlying lance dataset, for efficient access
+        self.lance_dataset = self.table.to_lance()
+
+    def __getstate__(self) -> dict:
+        """Pickle the location and schema, but not the open database connection."""
+        state = super().__getstate__()
+        for name in ("db", "table", "lance_dataset"):
+            state.pop(name, None)
+        return state
+
+    def __setstate__(self, state: dict) -> None:
+        """Restore the location and schema, and reopen the table."""
+        super().__setstate__(state)
+        self._connect()
 
     def __len__(self) -> int:
         """Return the number of records in the dataset."""

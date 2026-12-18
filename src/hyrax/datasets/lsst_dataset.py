@@ -56,7 +56,9 @@ class LSSTDataset(HyraxDataset, HyraxImageDataset, Dataset):
                                         Valid bands are: {valid_filters}"
                     )
 
-            LSSTDataset.BANDS = config["data_set"]["filters"]
+            # Set on the instance, not the class: a class attribute would leak these filters
+            # into every later LSSTDataset, and would be lost in a process that unpickles this one.
+            self.BANDS = config["data_set"]["filters"]
 
         # Load catalog - either from HATS or astropy table
         self.catalog = self._load_catalog(config["data_set"])
@@ -75,6 +77,24 @@ class LSSTDataset(HyraxDataset, HyraxImageDataset, Dataset):
 
         self.set_function_transform()
         self.set_crop_transform()
+
+    def __getstate__(self) -> dict:
+        """Pickle everything except the per-thread butlers and the lock guarding them.
+
+        Butlers are not shared between processes; an unpickled copy creates its own on first
+        use, through _get_butler_thread_safe().
+        """
+        state = super().__getstate__()
+        state.pop("_threaded_butler", None)
+        state.pop("_threaded_butler_update_lock", None)
+        return state
+
+    def __setstate__(self, state: dict) -> None:
+        """Restore the state with no butlers yet, and a fresh lock."""
+        super().__setstate__(state)
+        if self._butler_config is not None:
+            self._threaded_butler = {}
+            self._threaded_butler_update_lock = threading.Lock()
 
     def _butler_available(self):
         try:
@@ -348,10 +368,10 @@ class LSSTDataset(HyraxDataset, HyraxImageDataset, Dataset):
             patch_info.sequential_index,
             self._get_butler_thread_safe(),
             self._butler_config["skymap"],
-            tuple(LSSTDataset.BANDS),
+            tuple(self.BANDS),
         )
 
-        data_torch, _ = self._extract_cutout_from_patch_images(box_i, LSSTDataset.BANDS, patch_images)
+        data_torch, _ = self._extract_cutout_from_patch_images(box_i, self.BANDS, patch_images)
 
         return self.apply_transform(data_torch)
 

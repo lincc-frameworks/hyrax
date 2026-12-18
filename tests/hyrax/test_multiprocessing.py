@@ -229,14 +229,15 @@ def test_worker_init_disarms_inherited_dataloader_iterators():
 
 
 def test_worker_loaders_disarm_inherited_iterators():
-    """Every multi-worker loader must install _hyrax_worker_init, persistent or not:
-    re-forked non-persistent workers inherit the parent's live persistent iterators too."""
-    from hyrax.pytorch_ignite import _hyrax_worker_init
+    """Every multi-worker loader must install _HyraxWorkerInit, which calls _hyrax_worker_init,
+    persistent or not: under fork, re-forked non-persistent workers inherit the parent's live
+    persistent iterators too."""
+    from hyrax.pytorch_ignite import _HyraxWorkerInit
 
     config, provider = _make_provider(["epoch"])
     for persistent in (False, True):
         loader = dist_data_loader(provider, config, persistent_workers=persistent)
-        assert loader.worker_init_fn is _hyrax_worker_init, f"persistent_workers={persistent}"
+        assert isinstance(loader.worker_init_fn, _HyraxWorkerInit), f"persistent_workers={persistent}"
 
 
 def test_live_iterators_are_registered_for_disarming():
